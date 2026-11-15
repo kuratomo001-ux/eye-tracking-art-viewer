@@ -2,12 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GazeTracker } from "../lib/gazeTracker.js";
 import { computeAttentionTimes, computeDwell, computeVisits, summarizeAttention } from "../lib/aoi.js";
 import { dispersion, meanCenterDistance, pathLength, pxToDegrees } from "../lib/gazeMetrics.js";
-import { buildPlan, COLOR_FILTER, FACTORS, SIZE_SCALE } from "../lib/experimentPlan.js";
+import { buildPlan, displayFor, FACTORS, SIZE_SCALE } from "../lib/experimentPlan.js";
 import { AOIS_BY_ART } from "../data/aois.js";
 import { artworkSources } from "../artworks.js";
 import CalibrationScreen from "./CalibrationScreen.jsx";
-import ValidationScreen, { MIN_SAMPLES } from "./ValidationScreen.jsx";
-import { applyCorrection, evaluate, MIN_VALID_POINTS } from "../lib/gazeCorrection.js";
 import AoiFigure from "./AoiFigure.jsx";
 
 // 実験モード: 絵の見せ方(色・画面サイズ・情報量のどれか1つ)を変えて、人物画・風景画・室内画を
@@ -21,7 +19,6 @@ const THRESHOLD_MS = 1000; // 「注目した」の既定。生のサンプル�
 const MIN_VISIT_MS = 200;
 const FIXATION_MS = 1500; // 作品を出す前に中央を見てもらい、毎回同じ位置から始める
 const EXPERIENCES = ["なし", "少しある", "ある"];
-const WARN_ERROR_PX = 150; // 補正後の誤差がこれ以上なら、較正のやり直しを勧める(ウェブカメラ視線の一般的な誤差の目安)
 const FIGURE_WIDTH = 330;
 
 const sec = (ms) => (ms / 1000).toFixed(1);
@@ -30,7 +27,7 @@ const levelLabel = (factor, id) => FACTORS[factor].levels.find((l) => l.id === i
 
 export default function ExperimentMode({ factor }) {
   const factorInfo = FACTORS[factor];
-  const [phase, setPhase] = useState("setup"); // setup | starting | unavailable | calibrating | validating | validated | ready | fixation | viewing | done
+  const [phase, setPhase] = useState("setup"); // setup | starting | unavailable | calibrating | ready | fixation | viewing | done
   const [form, setForm] = useState({
     participantId: "",
     group: 1,
@@ -43,10 +40,6 @@ export default function ExperimentMode({ factor }) {
   const [results, setResults] = useState([]);
   const [aspects, setAspects] = useState({});
   const [showPoints, setShowPoints] = useState(true);
-  const [validation, setValidation] = useState(null); // 確認用の点の結果(画面に出す)
-  // 較正のあとの確認で決めた補正(使わないときはnull)。鑑賞中の視線に、これを当てはめる。
-  const correctionRef = useRef(null);
-  const validationsRef = useRef([]); // 確認の記録(やり直した分も残す。JSONに入れる)
 
   const trackerRef = useRef(null);
   if (!trackerRef.current) trackerRef.current = new GazeTracker();
@@ -75,7 +68,7 @@ export default function ExperimentMode({ factor }) {
   }, []);
 
   useEffect(() => {
-    trackerRef.current.setGazeDotVisible(!["fixation", "viewing", "validating"].includes(phase));
+    trackerRef.current.setGazeDotVisible(phase !== "fixation" && phase !== "viewing");
   }, [phase]);
 
   const set = (key) => (value) => setForm((f) => ({ ...f, [key]: value }));
@@ -94,44 +87,7 @@ export default function ExperimentMode({ factor }) {
     setPhase(mode === "webgazer" ? "calibrating" : "unavailable");
   }, []);
   const handleCalibrate = useCallback((x, y) => trackerRef.current.calibrate(x, y), []);
-  const handleCalibrationComplete = useCallback(() => setPhase("validating"), []);
-
-  // 確認用の点の結果を評価する。サンプルが足りた点だけを使う。
-  const handleValidationComplete = useCallback((points) => {
-    const valid = points.filter((p) => p.n >= MIN_SAMPLES && p.ex !== null);
-    setValidation({ points, valid, ev: evaluate(valid) });
-    setPhase("validated");
-  }, []);
-
-  // 補正を使うか決めて、記録に残し、鑑賞の準備に進む。
-  const finishValidation = (useCorrection) => {
-    const { points, valid, ev } = validation;
-    const applied = useCorrection && ev.ok;
-    correctionRef.current = applied ? ev.correction : null;
-    validationsRef.current.push({
-      at: new Date().toISOString(),
-      points: points.map((p) => ({
-        tx: Math.round(p.tx),
-        ty: Math.round(p.ty),
-        n: p.n,
-        ex: p.ex === null ? null : Math.round(p.ex),
-        ey: p.ey === null ? null : Math.round(p.ey),
-      })),
-      validPoints: valid.length,
-      beforeRmsPx: ev.ok ? ev.beforeRmsPx : null,
-      afterRmsPx: ev.ok ? ev.afterRmsPx : null,
-      beforeRmsDeg: ev.ok ? pxToDegrees(ev.beforeRmsPx, viewing) : null,
-      afterRmsDeg: ev.ok ? pxToDegrees(ev.afterRmsPx, viewing) : null,
-      correction: ev.ok ? ev.correction : null,
-      applied,
-    });
-    setPhase("ready");
-  };
-
-  const fmtError = (px) => {
-    const deg = pxToDegrees(px, viewing);
-    return `${Math.round(px)}px${deg === null ? "" : `（約${deg.toFixed(1)}度）`}`;
-  };
+  const handleCalibrationComplete = useCallback(() => setPhase("ready"), []);
 
   // 表示サイズ: 画面に収まる最大サイズを「大」とし、その割合で縮小する。
   const aspect = trial ? aspects[trial.art] ?? 1 : 1;
@@ -154,11 +110,9 @@ export default function ExperimentMode({ factor }) {
     const t0 = performance.now();
     const samples = [];
 
-    const correction = correctionRef.current; // この作品の間は、同じ補正を使う
     const onGaze = (event) => {
-      const { x: rx, y: ry, t } = event.detail;
-      const { x, y } = applyCorrection(correction, rx, ry);
-      samples.push({ t: t - t0, x, y, rx, ry, u: (x - rect.left) / rect.width, v: (y - rect.top) / rect.height });
+      const { x, y, t } = event.detail;
+      samples.push({ t: t - t0, x, y, u: (x - rect.left) / rect.width, v: (y - rect.top) / rect.height });
     };
     tracker.addEventListener("gaze", onGaze);
 
@@ -181,7 +135,6 @@ export default function ExperimentMode({ factor }) {
           rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
           elapsedMs: performance.now() - t0,
           samples,
-          correction,
           summary,
           visits,
           outsideMs: dwell.outsideMs,
@@ -235,7 +188,6 @@ export default function ExperimentMode({ factor }) {
         minVisitMs: MIN_VISIT_MS,
         fixationMs: FIXATION_MS,
         plan: plan.map((t) => ({ position: t.position, art: t.art, level: t.level })),
-        validations: validationsRef.current,
       },
       trials: results.map((r) => ({
         position: r.trial.position,
@@ -250,7 +202,6 @@ export default function ExperimentMode({ factor }) {
         },
         elapsedMs: Math.round(r.elapsedMs),
         sampleCount: r.samples.length,
-        correction: r.correction, // この作品で使った補正(使わなければnull)。samplesのx,yは補正後、rx,ryは補正前
         metrics: r.metrics,
         aois: r.summary.rows,
         visits: r.visits.map((v) => ({
@@ -264,8 +215,6 @@ export default function ExperimentMode({ factor }) {
           t: Math.round(s.t),
           x: Math.round(s.x),
           y: Math.round(s.y),
-          rx: Math.round(s.rx),
-          ry: Math.round(s.ry),
           u: Number(s.u.toFixed(4)),
           v: Number(s.v.toFixed(4)),
         })),
@@ -290,10 +239,6 @@ export default function ExperimentMode({ factor }) {
     return <CalibrationScreen onCalibrate={handleCalibrate} onComplete={handleCalibrationComplete} />;
   }
 
-  if (phase === "validating") {
-    return <ValidationScreen tracker={trackerRef.current} onComplete={handleValidationComplete} />;
-  }
-
   if (phase === "fixation") {
     return (
       <div className="observe">
@@ -303,16 +248,16 @@ export default function ExperimentMode({ factor }) {
   }
 
   if (phase === "viewing") {
-    const { condition } = trial;
+    const { useFlat, filter } = displayFor(trial.condition);
     return (
       <div className="observe">
         <div className="observe__stage">
           <img
             ref={paintingRef}
             className="observe__painting"
-            src={condition.info === "simple" ? sources[trial.art].simpleSrc : sources[trial.art].colorSrc}
+            src={useFlat ? sources[trial.art].simpleSrc : sources[trial.art].colorSrc}
             alt="鑑賞する作品"
-            style={{ width: displayWidth, height: displayHeight, filter: COLOR_FILTER[condition.color] }}
+            style={{ width: displayWidth, height: displayHeight, filter }}
           />
         </div>
         <div className="observe__progress" style={{ animationDuration: `${form.durationSec}s` }} />
@@ -416,74 +361,6 @@ export default function ExperimentMode({ factor }) {
           </>
         )}
 
-        {phase === "validated" && validation && (
-          <>
-            <h1>視線の確認</h1>
-            {!validation.ev.ok ? (
-              <>
-                <p>
-                  うまく測れませんでした（使えた点が{validation.ev.validPoints}個。{MIN_VALID_POINTS}個以上が必要です）。
-                  顔をカメラの正面に向け、明るい場所で、もう一度行ってください。
-                </p>
-                <div className="observe__actions">
-                  <button onClick={() => setPhase("validating")}>確認をやり直す</button>
-                  <button onClick={() => setPhase("calibrating")}>較正からやり直す</button>
-                  <button onClick={() => finishValidation(false)}>補正なしで続ける</button>
-                </div>
-              </>
-            ) : (
-              <>
-                <svg
-                  className="validation__figure"
-                  width={480}
-                  height={Math.round((480 * window.innerHeight) / window.innerWidth)}
-                  viewBox={`0 0 ${window.innerWidth} ${window.innerHeight}`}
-                >
-                  {validation.valid.map((p, i) => {
-                    const q = applyCorrection(validation.ev.correction, p.ex, p.ey);
-                    return (
-                      <g key={i}>
-                        <line x1={p.tx} y1={p.ty} x2={p.ex} y2={p.ey} stroke="#e94f37" strokeWidth="3" />
-                        <circle cx={p.tx} cy={p.ty} r="12" fill="none" stroke="white" strokeWidth="4" />
-                        <circle cx={p.ex} cy={p.ey} r="9" fill="#e94f37" />
-                        <circle cx={q.x} cy={q.y} r="9" fill="#44bba4" />
-                      </g>
-                    );
-                  })}
-                </svg>
-                <p className="observe__note">
-                  白い輪＝見てもらった位置、赤＝推定された位置、緑＝補正後の位置。赤が白から離れているほど、ずれている。
-                </p>
-                <p>
-                  誤差（補正前）: {fmtError(validation.ev.beforeRmsPx)}
-                  <br />
-                  誤差（補正後の見込み）: {fmtError(validation.ev.afterRmsPx)}
-                  <br />
-                  横の広がり: 実際の{Math.round(validation.ev.correction.x.beta * 100)}%、縦の広がり: 実際の
-                  {Math.round(validation.ev.correction.y.beta * 100)}%（100%より小さいと、推定が中央に縮んでいる）
-                </p>
-                <p>
-                  {validation.ev.recommended
-                    ? "補正を使うと、誤差が小さくなる見込みです。"
-                    : "補正しても、誤差は小さくならない見込みです。"}
-                  {Math.min(validation.ev.beforeRmsPx, validation.ev.afterRmsPx) >= WARN_ERROR_PX &&
-                    `誤差が大きい（${WARN_ERROR_PX}px以上）ので、較正からやり直したほうがよいかもしれません。`}
-                </p>
-                <div className="observe__actions">
-                  <button onClick={() => finishValidation(validation.ev.recommended)}>
-                    {validation.ev.recommended ? "補正を使って続ける" : "続ける（補正なし）"}
-                  </button>
-                  <button onClick={() => finishValidation(!validation.ev.recommended)}>
-                    {validation.ev.recommended ? "補正なしで続ける" : "補正を使って続ける"}
-                  </button>
-                  <button onClick={() => setPhase("validating")}>確認をやり直す</button>
-                  <button onClick={() => setPhase("calibrating")}>較正からやり直す</button>
-                </div>
-              </>
-            )}
-          </>
-        )}
-
         {phase === "ready" && trial && (
           <>
             <h1>
@@ -505,13 +382,6 @@ export default function ExperimentMode({ factor }) {
             <p>
               {results.length}作品の記録が取れました。JSONで保存してください。
             </p>
-            {validationsRef.current.length > 0 && validationsRef.current.at(-1).beforeRmsPx !== null && (
-              <p className="observe__note">
-                視線の確認（最後）: 誤差は、補正前 {fmtError(validationsRef.current.at(-1).beforeRmsPx)}、補正後の見込み{" "}
-                {fmtError(validationsRef.current.at(-1).afterRmsPx)}。
-                {validationsRef.current.at(-1).applied ? "補正を使って鑑賞した。" : "補正は使わずに鑑賞した。"}
-              </p>
-            )}
             <table className="observe__table">
               <thead>
                 <tr>
@@ -564,12 +434,12 @@ export default function ExperimentMode({ factor }) {
             </label>
             <div className="experiment__figures">
               {results.map((r) => {
-                const { condition } = r.trial;
+                const { useFlat, filter } = displayFor(r.trial.condition);
                 return (
                   <div key={r.trial.position}>
                     <AoiFigure
-                      src={condition.info === "simple" ? sources[r.trial.art].simpleSrc : sources[r.trial.art].colorSrc}
-                      filter={COLOR_FILTER[condition.color]}
+                      src={useFlat ? sources[r.trial.art].simpleSrc : sources[r.trial.art].colorSrc}
+                      filter={filter}
                       aois={AOIS_BY_ART[r.trial.art]}
                       rows={r.summary.rows}
                       samples={r.samples}

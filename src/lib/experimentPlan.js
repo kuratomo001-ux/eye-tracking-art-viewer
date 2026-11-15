@@ -7,7 +7,6 @@
 //   絵 i の条件 = (i + グループ) mod 条件の数
 //   見せる順番 = 絵の並びをグループの数だけ回転
 // 3作品×3条件なら、3グループで「どの絵もどの条件を1回ずつ」「どの絵もどの順番を1回ずつ」になる。
-// 情報量のように条件が2つの要因では、1人の中では偏るが、グループ全体では各絵が両方の条件を見る。
 
 export const FACTORS = {
   color: {
@@ -34,11 +33,12 @@ export const FACTORS = {
   },
   info: {
     label: "情報量",
-    intro: "同じ絵を、元の絵か、細部を減らした絵のどちらかで見せます。描き込みの量の違いで、見る場所や順番が変わるかを調べます。",
+    intro: "同じ絵を、元の絵、モノクロ、べた塗りのどれかで見せます。色や描き込みの量の違いで、見る場所や順番が変わるかを調べます。",
     needsViewing: false,
     levels: [
       { id: "original", label: "元の絵" },
-      { id: "simple", label: "細部を減らした絵" },
+      { id: "mono", label: "モノクロ" },
+      { id: "flat", label: "べた塗り" },
     ],
   },
 };
@@ -52,6 +52,16 @@ export const SIZE_SCALE = { small: 0.5, medium: 0.75, large: 1 };
 // 色の条件をCSSのfilterにする。どちらも輝度を保ったまま彩度だけを変える
 // (saturate/grayscale は輝度の係数を使う変換なので、色が無くなっても明るさの配置は変わらない)。
 export const COLOR_FILTER = { color: "none", muted: "saturate(0.35)", mono: "grayscale(1)" };
+
+// 条件から、表示する画像とCSSのfilterを決める。
+// べた塗り(flat)は、色を8色に絞って面ごとに塗りつぶした画像(*-simple.jpg)を使う。
+// 情報量の実験のモノクロ(info=mono)は、元の絵をモノクロにしたもので、色の実験のモノクロと同じ見た目。
+export function displayFor(condition) {
+  return {
+    useFlat: condition.info === "flat",
+    filter: condition.info === "mono" ? COLOR_FILTER.mono : COLOR_FILTER[condition.color],
+  };
+}
 
 // groupは0始まり。artsは作品のキーの配列(基準の並び)。
 export function buildPlan({ factor, group, arts }) {
