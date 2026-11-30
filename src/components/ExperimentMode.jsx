@@ -14,7 +14,7 @@ import AoiFigure from "./AoiFigure.jsx";
 // 「条件を変えると視線は変わるか」を調べるための、仮説検証用の流れ。
 // 割り当ての考え方は lib/experimentPlan.js を参照。
 const SESSION_ARTS = ["bedroom", "wheat", "portrait"]; // 室内画・風景画・人物画
-const DURATIONS_SEC = [30, 60];
+const DURATION_SEC = 30; // 鑑賞時間は固定。参加者がそれぞれの環境で行うので、選び間違いが起きないようにする
 const THRESHOLD_MS = 1000; // 「注目した」の既定。生のサンプルを保存するので、後から変えて集計し直せる
 const MIN_VISIT_MS = 200;
 const FIXATION_MS = 1500; // 作品を出す前に中央を見てもらい、毎回同じ位置から始める
@@ -31,7 +31,6 @@ export default function ExperimentMode({ factor }) {
   const [form, setForm] = useState({
     participantId: "",
     group: 1,
-    durationSec: 60,
     distanceCm: "",
     screenWidthCm: "",
     experience: EXPERIENCES[0],
@@ -151,7 +150,7 @@ export default function ExperimentMode({ factor }) {
       setTrialIndex(trialIndex + 1);
       setPhase(last ? "done" : "ready");
     };
-    const timer = setTimeout(finish, form.durationSec * 1000);
+    const timer = setTimeout(finish, DURATION_SEC * 1000);
     const onKeyDown = (event) => {
       if (event.key === "Escape") {
         clearTimeout(timer);
@@ -179,7 +178,7 @@ export default function ExperimentMode({ factor }) {
         group: form.group,
         factor,
         artExperience: form.experience,
-        durationSec: form.durationSec,
+        durationSec: DURATION_SEC,
         viewing,
         viewportWidth: window.innerWidth,
         viewportHeight: window.innerHeight,
@@ -260,7 +259,7 @@ export default function ExperimentMode({ factor }) {
             style={{ width: displayWidth, height: displayHeight, filter }}
           />
         </div>
-        <div className="observe__progress" style={{ animationDuration: `${form.durationSec}s` }} />
+        <div className="observe__progress" style={{ animationDuration: `${DURATION_SEC}s` }} />
       </div>
     );
   }
@@ -273,7 +272,7 @@ export default function ExperimentMode({ factor }) {
             <h1>実験: {factorInfo.label}</h1>
             <p>{factorInfo.intro}</p>
             <p>
-              3つの作品（室内画・風景画・人物画）を順に鑑賞します。1人が同じ作品を見るのは1回です。
+              3つの作品（室内画・風景画・人物画）を、1作品{DURATION_SEC}秒ずつ順に鑑賞します。1人が同じ作品を見るのは1回です。
               作品と条件の組み合わせは、グループ番号で決まります。
               <br />
               鑑賞中はEscキーで途中終了できます。映像は外部に送信されません。
@@ -308,20 +307,6 @@ export default function ExperimentMode({ factor }) {
                     ))}
                   </select>
                 </label>
-              </fieldset>
-              <fieldset>
-                <legend>鑑賞時間（1作品）</legend>
-                {DURATIONS_SEC.map((d) => (
-                  <label key={d}>
-                    <input
-                      type="radio"
-                      name="duration"
-                      checked={form.durationSec === d}
-                      onChange={() => set("durationSec")(d)}
-                    />
-                    {d}秒
-                  </label>
-                ))}
               </fieldset>
               <fieldset>
                 <legend>見る距離と画面（視角に換算）{factorInfo.needsViewing ? "（必須）" : ""}</legend>
@@ -367,7 +352,7 @@ export default function ExperimentMode({ factor }) {
               作品 {trialIndex + 1} / {plan.length}
             </h1>
             <p>
-              準備ができたらボタンを押してください。中央の＋を見たあと、作品が表示されます。自由に鑑賞してください（{form.durationSec}秒）。
+              準備ができたらボタンを押してください。中央の＋を見たあと、作品が表示されます。自由に鑑賞してください（{DURATION_SEC}秒）。
             </p>
             <div className="observe__actions">
               <button onClick={() => setPhase("fixation")}>表示する</button>
