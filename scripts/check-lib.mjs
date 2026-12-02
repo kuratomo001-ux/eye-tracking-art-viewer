@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { buildPlan, displayFor } from "../src/lib/experimentPlan.js";
 import { dispersion, meanCenterDistance, pathLength, pxToDegrees } from "../src/lib/gazeMetrics.js";
+import { buildSubmission, deviceInfo, newParticipantId, newSubmissionId, readOnlineParams, sendSubmission } from "../src/lib/onlineCollection.js";
 
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} ≒ ${b}`);
 const ARTS = ["bedroom", "wheat", "portrait"];
@@ -63,5 +64,27 @@ assert.equal(meanCenterDistance([{ u: -1, v: 0 }], 1), null);
 near(pxToDegrees(150, { distanceCm: 60, screenWidthCm: 30, screenWidthPx: 1500 }), 2.8645, 1e-3);
 assert.equal(pxToDegrees(150, { distanceCm: 0, screenWidthCm: 30, screenWidthPx: 1500 }), null);
 assert.equal(pxToDegrees(null, { distanceCm: 60, screenWidthCm: 30, screenWidthPx: 1500 }), null);
+
+// ---- オンライン収集 ----
+const GAS = "https://script.google.com/macros/s/AKfycbxxxxxxxx/exec";
+assert.deepEqual(readOnlineParams(`?mode=experiment&factor=info&group=2&send=${encodeURIComponent(GAS)}&k=abc`), { endpoint: GAS, invalid: false, token: "abc", group: 2 });
+assert.deepEqual(readOnlineParams("?mode=experiment&factor=info"), { endpoint: null, invalid: false, token: null, group: null });
+// 送信先は、GoogleのApps Scriptか、自分のパソコン(localhost)だけ。リンクを書き換えて、別の場所へ送らせない。
+assert.equal(readOnlineParams("?send=" + encodeURIComponent("https://evil.example.com/collect")).endpoint, null);
+assert.equal(readOnlineParams("?send=" + encodeURIComponent("https://evil.example.com/collect")).invalid, true);
+assert.equal(readOnlineParams("?send=" + encodeURIComponent("https://script.google.com.evil.example/x")).endpoint, null, "ドメインのなりすましを通さない");
+assert.equal(readOnlineParams("?send=" + encodeURIComponent("http://localhost:8787/")).endpoint, "http://localhost:8787/");
+assert.equal(readOnlineParams("?group=4").group, null);
+assert.equal(readOnlineParams("?group=3").group, 3);
+assert.match(newParticipantId(), /^O[0-9A-F]{6}$/);
+assert.notEqual(newSubmissionId(), newSubmissionId());
+const dev = deviceInfo({ screen: { width: 1920, height: 1080 } }, { userAgent: "UA", platform: "P", language: "ja", hardwareConcurrency: 8 });
+assert.deepEqual(dev, { userAgent: "UA", platform: "P", language: "ja", screenWidth: 1920, screenHeight: 1080, hardwareConcurrency: 8 });
+assert.deepEqual(JSON.parse(buildSubmission({ a: 1 }, { submissionId: "id1", token: "t" })), { submissionId: "id1", token: "t", data: { a: 1 } });
+const fakeRes = (obj, status = 200) => async () => ({ status, json: async () => obj });
+assert.deepEqual(await sendSubmission("x", "b", { fetchFn: fakeRes({ ok: true }) }), { ok: true });
+assert.equal((await sendSubmission("x", "b", { fetchFn: fakeRes({ ok: false, error: "token" }) })).ok, false);
+assert.equal((await sendSubmission("x", "b", { fetchFn: async () => { throw new TypeError("Failed to fetch"); } })).ok, false);
+assert.equal((await sendSubmission("x", "b", { fetchFn: async () => ({ status: 200, json: async () => { throw new SyntaxError("not json"); } }) })).ok, false, "返事が読めなければ、成功とはしない");
 
 console.log("すべて一致");

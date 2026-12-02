@@ -7,6 +7,7 @@ import { AOIS_BY_ART } from "../data/aois.js";
 import { artworkSources } from "../artworks.js";
 import CalibrationScreen from "./CalibrationScreen.jsx";
 import AoiFigure from "./AoiFigure.jsx";
+import { buildSubmission, deviceInfo, newParticipantId, newSubmissionId, readOnlineParams, sendSubmission } from "../lib/onlineCollection.js";
 
 // 実験モード: 絵の見せ方(色・画面サイズ・情報量のどれか1つ)を変えて、人物画・風景画・室内画を
 // 順に見てもらい、視線(滞在時間・見る順番・散らばり・移動距離)を記録する。
@@ -20,6 +21,8 @@ const MIN_VISIT_MS = 200;
 const FIXATION_MS = 1500; // 作品を出す前に中央を見てもらい、毎回同じ位置から始める
 const EXPERIENCES = ["なし", "少しある", "ある"];
 const FIGURE_WIDTH = 330;
+const GROUP_LETTER = { 1: "A", 2: "B", 3: "C" };
+const CONSENT_VERSION = "2026-12-02"; // 同意の文面を変えたら、日付を変える(保存データに残る)
 
 const sec = (ms) => (ms / 1000).toFixed(1);
 const pct = (v) => `${Math.round(v * 100)}%`;
@@ -27,14 +30,21 @@ const levelLabel = (factor, id) => FACTORS[factor].levels.find((l) => l.id === i
 
 export default function ExperimentMode({ factor }) {
   const factorInfo = FACTORS[factor];
-  const [phase, setPhase] = useState("setup"); // setup | starting | unavailable | calibrating | ready | fixation | viewing | done
+  // オンラインの流れ(同意・自動送信)は、リンクに ?send=<送信先> があるときだけ。無ければ、これまでどおり。
+  const online = useMemo(() => readOnlineParams(window.location.search), []);
+  const isOnline = Boolean(online.endpoint);
+  const [phase, setPhase] = useState(isOnline ? "consent" : "setup"); // consent | setup | starting | unavailable | calibrating | ready | fixation | viewing | done
   const [form, setForm] = useState({
-    participantId: "",
-    group: 1,
+    participantId: isOnline ? newParticipantId() : "",
+    group: online.group ?? 1,
     distanceCm: "",
     screenWidthCm: "",
     experience: EXPERIENCES[0],
   });
+  const [agreed, setAgreed] = useState(false);
+  const consentAtRef = useRef(null);
+  const submissionIdRef = useRef(newSubmissionId());
+  const [sendStatus, setSendStatus] = useState("idle"); // idle | sending | ok | failed
   const [trialIndex, setTrialIndex] = useState(0);
   const [results, setResults] = useState([]);
   const [aspects, setAspects] = useState({});
@@ -67,7 +77,9 @@ export default function ExperimentMode({ factor }) {
   }, []);
 
   useEffect(() => {
-    trackerRef.current.setGazeDotVisible(phase !== "fixation" && phase !== "viewing");
+    const watching = phase === "fixation" || phase === "viewing";
+    trackerRef.current.setGazeDotVisible(!watching);
+    trackerRef.current.setVideoVisible(!watching);
   }, [phase]);
 
   const set = (key) => (value) => setForm((f) => ({ ...f, [key]: value }));
@@ -152,7 +164,7 @@ export default function ExperimentMode({ factor }) {
     };
     const timer = setTimeout(finish, DURATION_SEC * 1000);
     const onKeyDown = (event) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !isOnline) {
         clearTimeout(timer);
         finish();
       }
@@ -170,8 +182,7 @@ export default function ExperimentMode({ factor }) {
 
   const labelOf = (art, id) => (id === null ? "作品の外" : AOIS_BY_ART[art].find((a) => a.id === id).label);
 
-  const download = () => {
-    const payload = {
+  const buildPayload = () => ({
       meta: {
         date: new Date().toISOString(),
         participantId: form.participantId,
@@ -187,6 +198,10 @@ export default function ExperimentMode({ factor }) {
         minVisitMs: MIN_VISIT_MS,
         fixationMs: FIXATION_MS,
         plan: plan.map((t) => ({ position: t.position, art: t.art, level: t.level })),
+        submissionId: submissionIdRef.current,
+        online: isOnline,
+        consent: isOnline ? { agreedAt: consentAtRef.current, version: CONSENT_VERSION } : null,
+        device: deviceInfo(),
       },
       trials: results.map((r) => ({
         position: r.trial.position,
@@ -218,7 +233,10 @@ export default function ExperimentMode({ factor }) {
           v: Number(s.v.toFixed(4)),
         })),
       })),
-    };
+  });
+
+  const download = () => {
+    const payload = buildPayload();
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -228,11 +246,38 @@ export default function ExperimentMode({ factor }) {
     URL.revokeObjectURL(url);
   };
 
+  const submit = useCallback(async () => {
+    setSendStatus("sending");
+    const body = buildSubmission(buildPayload(), { submissionId: submissionIdRef.current, token: online.token });
+    const res = await sendSubmission(online.endpoint, body);
+    setSendStatus(res.ok ? "ok" : "failed");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [results]);
+
+  // 3作品が終わったら、オンラインのときは自動で送る。
+  const autoSent = useRef(false);
+  useEffect(() => {
+    if (phase !== "done" || !isOnline || autoSent.current) return;
+    autoSent.current = true;
+    submit();
+  }, [phase, isOnline, submit]);
+
   const restart = () => {
     setResults([]);
     setTrialIndex(0);
     setPhase("setup");
   };
+
+  if (online.invalid) {
+    return (
+      <div className="observe">
+        <div className="observe__panel">
+          <h1>このリンクは使えません</h1>
+          <p>データの送信先が正しくありません。リンクを案内した人に連絡してください。</p>
+        </div>
+      </div>
+    );
+  }
 
   if (phase === "calibrating") {
     return <CalibrationScreen onCalibrate={handleCalibrate} onComplete={handleCalibrationComplete} />;
@@ -267,6 +312,46 @@ export default function ExperimentMode({ factor }) {
   return (
     <div className="observe">
       <div className="observe__panel">
+        {phase === "consent" && (
+          <>
+            <h1>実験へのご協力のお願い</h1>
+            <p>
+              絵を見ているときの視線を調べる実験です。パソコンのWebカメラで目の動きを読み取り、画面のどこを見ているかを推定します。
+              所要時間は、約5分です。
+            </p>
+            <ul className="experiment__list">
+              <li>
+                <strong>記録するもの:</strong> 視線の位置と時刻、画面の大きさ、ブラウザの種類、美術の経験（なし／少しある／ある）。
+              </li>
+              <li>
+                <strong>記録しないもの:</strong> カメラの映像、写真、氏名。映像は、お使いのパソコンの中だけで処理し、外には送りません。
+              </li>
+              <li>
+                <strong>送り先:</strong> 最後に、記録した数字を、インターネットを通じて、研究者のGoogleアカウントのドライブに送ります。
+              </li>
+              <li>
+                <strong>使い道:</strong> この研究（卒業論文）の分析にだけ使い、個人が特定される形では公表しません。
+              </li>
+              <li>
+                <strong>やめたいとき:</strong> 画面を閉じれば、いつでもやめられます。最後の送信の前にやめた場合、データは送られません。
+              </li>
+              <li>ご質問は、このリンクを案内した人にお尋ねください。</li>
+            </ul>
+            <label className="observe__check">
+              <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} /> 上の内容を読み、同意します
+            </label>
+            <button
+              disabled={!agreed}
+              onClick={() => {
+                consentAtRef.current = new Date().toISOString();
+                setPhase("setup");
+              }}
+            >
+              同意して進む
+            </button>
+          </>
+        )}
+
         {phase === "setup" && (
           <>
             <h1>実験: {factorInfo.label}</h1>
@@ -275,30 +360,51 @@ export default function ExperimentMode({ factor }) {
               3つの作品（室内画・風景画・人物画）を、1作品{DURATION_SEC}秒ずつ順に鑑賞します。1人が同じ作品を見るのは1回です。
               作品と条件の組み合わせは、グループ番号で決まります。
               <br />
-              鑑賞中はEscキーで途中終了できます。映像は外部に送信されません。
+              {isOnline ? "" : "鑑賞中はEscキーで途中終了できます。"}映像は外部に送信されません。
             </p>
+            {isOnline && (
+              <>
+                <ul className="experiment__list">
+                  <li>明るい場所で、顔全体がカメラに映るようにしてください。</li>
+                  <li>画面から腕の長さくらい離れて座り、最後まで、頭の位置をできるだけ動かさないでください。</li>
+                  <li>ほかのアプリや通知は、閉じてください。</li>
+                  <li>下のボタンで全画面にしてから、開始してください。</li>
+                </ul>
+                <button type="button" onClick={() => document.documentElement.requestFullscreen?.()}>
+                  全画面にする
+                </button>
+              </>
+            )}
             <div className="observe__options">
               <fieldset>
                 <legend>参加者</legend>
-                <label className="observe__check">
-                  ID:{" "}
-                  <input
-                    type="text"
-                    placeholder="例: P01（氏名は入れない）"
-                    value={form.participantId}
-                    onChange={(e) => set("participantId")(e.target.value)}
-                  />
-                </label>
-                <label className="observe__check">
-                  グループ:{" "}
-                  <select value={form.group} onChange={(e) => set("group")(Number(e.target.value))}>
-                    {[1, 2, 3].map((g) => (
-                      <option key={g} value={g}>
-                        {g}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                {isOnline ? (
+                  <p className="observe__check">参加者番号: {form.participantId}（自動で付けました）</p>
+                ) : (
+                  <label className="observe__check">
+                    ID:{" "}
+                    <input
+                      type="text"
+                      placeholder="例: P01（氏名は入れない）"
+                      value={form.participantId}
+                      onChange={(e) => set("participantId")(e.target.value)}
+                    />
+                  </label>
+                )}
+                {online.group ? (
+                  <p className="observe__check">グループ: {GROUP_LETTER[form.group]}</p>
+                ) : (
+                  <label className="observe__check">
+                    グループ:{" "}
+                    <select value={form.group} onChange={(e) => set("group")(Number(e.target.value))}>
+                      {[1, 2, 3].map((g) => (
+                        <option key={g} value={g}>
+                          {g}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 <label className="observe__check">
                   美術の経験:{" "}
                   <select value={form.experience} onChange={(e) => set("experience")(e.target.value)}>
@@ -310,6 +416,7 @@ export default function ExperimentMode({ factor }) {
               </fieldset>
               <fieldset>
                 <legend>見る距離と画面（視角に換算）{factorInfo.needsViewing ? "（必須）" : ""}</legend>
+                {isOnline && !factorInfo.needsViewing && <p className="observe__note">わからなければ、空欄で構いません。</p>}
                 <label className="observe__check">
                   画面までの距離（cm）:{" "}
                   <input type="number" min="0" value={form.distanceCm} onChange={(e) => set("distanceCm")(e.target.value)} />
@@ -361,7 +468,27 @@ export default function ExperimentMode({ factor }) {
           </>
         )}
 
-        {phase === "done" && (
+        {phase === "done" && isOnline && (
+          <>
+            <h1>終了しました</h1>
+            {sendStatus === "sending" && <p>記録を送信しています。このまま、しばらくお待ちください…</p>}
+            {sendStatus === "ok" && <p>記録を送信しました。ご協力ありがとうございました。このページは、閉じていただいて構いません。</p>}
+            {sendStatus === "failed" && (
+              <>
+                <p>
+                  送信できたか確認できませんでした。インターネットの接続を確認して、「もう一度送る」を押してください。
+                  何度か試してもうまくいかない場合は、「結果をファイルに保存」して、このリンクを案内した人に送ってください。
+                </p>
+                <div className="observe__actions">
+                  <button onClick={submit}>もう一度送る</button>
+                  <button onClick={download}>結果をファイルに保存</button>
+                </div>
+              </>
+            )}
+          </>
+        )}
+
+        {phase === "done" && !isOnline && (
           <>
             <h1>終了</h1>
             <p>

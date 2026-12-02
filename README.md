@@ -34,6 +34,8 @@ npm run dev
 
 実験モードで保存したJSONは、`node scripts/analyze-experiments.mjs <JSONのあるフォルダ> --out analysis`で集計できる（Node.jsだけで動く）。条件ごとの表と図の`report.html`、`trials.csv`・`summary.csv`・`aoi-share.csv`が出る。参加者のデータなので、`data/`と`analysis/`は`.gitignore`済み（公開リポジトリにコミットしない）。
 
+オンラインでデータを集めるときは、実験のリンクに`&send=<Apps ScriptのURL>`を付けると、同意の画面が出て、終了後に結果が自動で送られる（設定の手順は[docs/online-collection.md](docs/online-collection.md)）。リンクは`node scripts/make-links.mjs`で作る。
+
 `?mode=accuracy`を付けて開くと、Webカメラ視線で札サイズの領域をどこまで識別できるかを測る精度検証モードになる（例: `.../eye-tracking-art-viewer/?mode=accuracy`）。
 
 作品は`public/assets/`に「線画」と「陰影・色彩」の画像を同じ構図・同じ寸法の対で置き、`src/artworks.js`の`ARTWORKS`に登録する。`?art=`で切り替える（例: `?art=starry`）。指定が無い場合や不正な値のときは既定の作品になる。

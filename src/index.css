@@ -288,6 +288,14 @@ body {
   width: 200px;
 }
 
+.experiment__list {
+  text-align: left;
+  max-width: 640px;
+  margin: 10px auto;
+  line-height: 1.7;
+  font-size: 15px;
+}
+
 .experiment__menu {
   list-style: none;
   padding: 0;

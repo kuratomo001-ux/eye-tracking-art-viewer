@@ -52,6 +52,12 @@ export class GazeTracker extends EventTarget {
     window.webgazer?.showPredictionPoints(visible);
   }
 
+  // WebGazerが画面に出す、自分の顔のカメラ映像の表示切替。鑑賞中は、参加者が自分の顔を見て
+  // 視線が影響を受けないよう、隠す。
+  setVideoVisible(visible) {
+    window.webgazer?.showVideoPreview(visible);
+  }
+
   // キャリブレーション用。「(x, y)を見ていた」という教師データを
   // 明示的に1件追加する。mousemoveの自動学習は無効化してあるため、
   // 意図した点だけを正しく学習させるにはこの方法で行う。
