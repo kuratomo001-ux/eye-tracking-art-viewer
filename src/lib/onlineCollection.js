@@ -23,7 +23,7 @@ export function readOnlineParams(search) {
 const hex = (bytes) => [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
 // 同じ送信を、やり直しても二重に保存しないための番号。
 export const newSubmissionId = () => (globalThis.crypto?.randomUUID ? crypto.randomUUID() : hex(crypto.getRandomValues(new Uint8Array(16))));
-// 氏名の代わりの、自動の参加者番号(例: O3F9A1)。
+// 自動の参加者番号(例: O3F9A1)。
 export const newParticipantId = () => `O${hex(crypto.getRandomValues(new Uint8Array(3))).toUpperCase()}`;
 
 // 環境による視線の精度の違いを、あとで確認するための記録。映像や個人を特定する情報は含めない。

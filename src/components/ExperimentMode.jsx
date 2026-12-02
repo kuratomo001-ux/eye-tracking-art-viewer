@@ -19,7 +19,6 @@ const DURATION_SEC = 30; // 鑑賞時間は固定。参加者がそれぞれの�
 const THRESHOLD_MS = 1000; // 「注目した」の既定。生のサンプルを保存するので、後から変えて集計し直せる
 const MIN_VISIT_MS = 200;
 const FIXATION_MS = 1500; // 作品を出す前に中央を見てもらい、毎回同じ位置から始める
-const EXPERIENCES = ["なし", "少しある", "ある"];
 const FIGURE_WIDTH = 330;
 const GROUP_LETTER = { 1: "A", 2: "B", 3: "C" };
 const CONSENT_VERSION = "2026-12-02"; // 同意の文面を変えたら、日付を変える(保存データに残る)
@@ -39,7 +38,6 @@ export default function ExperimentMode({ factor }) {
     group: online.group ?? 1,
     distanceCm: "",
     screenWidthCm: "",
-    experience: EXPERIENCES[0],
   });
   const [agreed, setAgreed] = useState(false);
   const consentAtRef = useRef(null);
@@ -188,7 +186,6 @@ export default function ExperimentMode({ factor }) {
         participantId: form.participantId,
         group: form.group,
         factor,
-        artExperience: form.experience,
         durationSec: DURATION_SEC,
         viewing,
         viewportWidth: window.innerWidth,
@@ -321,10 +318,10 @@ export default function ExperimentMode({ factor }) {
             </p>
             <ul className="experiment__list">
               <li>
-                <strong>記録するもの:</strong> 視線の位置と時刻、画面の大きさ、ブラウザの種類、美術の経験（なし／少しある／ある）。
+                <strong>記録するもの:</strong> 視線の位置と時刻、画面の大きさ、ブラウザの種類。
               </li>
               <li>
-                <strong>記録しないもの:</strong> カメラの映像、写真、氏名。映像は、お使いのパソコンの中だけで処理し、外には送りません。
+                <strong>記録しないもの:</strong> カメラの映像と写真。映像は、お使いのパソコンの中だけで処理し、外には送りません。
               </li>
               <li>
                 <strong>送り先:</strong> 最後に、記録した数字を、インターネットを通じて、研究者のGoogleアカウントのドライブに送ります。
@@ -385,7 +382,7 @@ export default function ExperimentMode({ factor }) {
                     ID:{" "}
                     <input
                       type="text"
-                      placeholder="例: P01（氏名は入れない）"
+                      placeholder="例: P01"
                       value={form.participantId}
                       onChange={(e) => set("participantId")(e.target.value)}
                     />
@@ -405,14 +402,6 @@ export default function ExperimentMode({ factor }) {
                     </select>
                   </label>
                 )}
-                <label className="observe__check">
-                  美術の経験:{" "}
-                  <select value={form.experience} onChange={(e) => set("experience")(e.target.value)}>
-                    {EXPERIENCES.map((x) => (
-                      <option key={x}>{x}</option>
-                    ))}
-                  </select>
-                </label>
               </fieldset>
               <fieldset>
                 <legend>見る距離と画面（視角に換算）{factorInfo.needsViewing ? "（必須）" : ""}</legend>

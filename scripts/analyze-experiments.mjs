@@ -130,7 +130,6 @@ const rows = allTrials.map(({ s, t }) => {
     file: s.file,
     participant: s.meta.participantId || "(無記名)",
     group: s.meta.group,
-    experience: s.meta.artExperience ?? "",
     factor,
     art: t.art,
     genre: t.genre ?? ARTWORKS[t.art]?.genre ?? "",
@@ -215,7 +214,7 @@ const toCsv = (cols, data) => "﻿" + [cols.map((c) => c[0]).join(","), ...data.
 
 const trialsCsv = toCsv(
   [
-    ["ファイル", (r) => r.file], ["参加者", (r) => r.participant], ["グループ", (r) => r.group], ["美術の経験", (r) => r.experience],
+    ["ファイル", (r) => r.file], ["参加者", (r) => r.participant], ["グループ", (r) => r.group],
     ["要因", (r) => FACTORS[r.factor].label], ["作品", (r) => r.art], ["種類", (r) => r.genre], ["見た順", (r) => r.position],
     ["条件", (r) => r.levelLabel], ["鑑賞秒", (r) => r.seconds], ["サンプル数", (r) => r.samples], ["取得頻度Hz", (r) => r.rateHz],
     ["作品の外の割合", (r) => r.outside], [`散らばり(${unit})`, (r) => r.dispersion], [`移動距離(${unit})`, (r) => r.path],
