@@ -8,6 +8,7 @@ import { artworkSources } from "../artworks.js";
 import CalibrationScreen from "./CalibrationScreen.jsx";
 import { CALIBRATION_POINTS, CLICKS_PER_POINT } from "../lib/calibrationPlan.js";
 import { readCameraHeight } from "../lib/cameraOption.js";
+import { GUIDE_STEP_MS, GUIDE_TARGETS, readGuide } from "../data/guideTargets.js";
 import AoiFigure from "./AoiFigure.jsx";
 import { buildSubmission, deviceInfo, newParticipantId, newSubmissionId, readOnlineParams, sendSubmission } from "../lib/onlineCollection.js";
 
@@ -92,6 +93,15 @@ export default function ExperimentMode({ factor }) {
     setPhase(mode === "webgazer" ? "calibrating" : "unavailable");
   }, [cameraHeight]);
   const handleCalibrate = useCallback((x, y) => trackerRef.current.calibrate(x, y), []);
+  // 【一時的】&guide=1 のとき、鑑賞中に見る場所の印を順に出す(精度の確認用)。
+  const guide = useMemo(() => readGuide(window.location.search), []);
+  const [guideStep, setGuideStep] = useState(0);
+  useEffect(() => {
+    if (!guide || phase !== "viewing") return;
+    setGuideStep(0);
+    const id = setInterval(() => setGuideStep((n) => n + 1), GUIDE_STEP_MS);
+    return () => clearInterval(id);
+  }, [guide, phase]);
   const fixationElRef = useRef(null); // 中央の「＋」の要素
   const fixationRef = useRef(null); // 直前の「＋」の間の視線 { center, samples }
   const calibrationCountRef = useRef(0); // 較正を終えた回数(やり直しを含む)
@@ -162,6 +172,7 @@ export default function ExperimentMode({ factor }) {
           elapsedMs: performance.now() - t0,
           calibrationNo: calibrationCountRef.current,
           fixation: fixationRef.current,
+          guide: guide ? { stepMs: GUIDE_STEP_MS, targets: GUIDE_TARGETS[trial.art] } : null,
           samples,
           summary,
           visits,
@@ -214,6 +225,7 @@ export default function ExperimentMode({ factor }) {
         minVisitMs: MIN_VISIT_MS,
         fixationMs: FIXATION_MS,
         camera: { requestedHeight: cameraHeight, video: trackerRef.current?.getVideoSize() ?? null },
+        guide,
         calibration: { points: CALIBRATION_POINTS.length, clicksPerPoint: CLICKS_PER_POINT, count: calibrationCountRef.current },
         plan: plan.map((t) => ({ position: t.position, art: t.art, level: t.level })),
         submissionId: submissionIdRef.current,
@@ -242,6 +254,7 @@ export default function ExperimentMode({ factor }) {
               samples: r.fixation.samples.map((p) => ({ t: Math.round(p.t), x: Math.round(p.x), y: Math.round(p.y) })),
             }
           : null,
+        guide: r.guide,
         sampleCount: r.samples.length,
         metrics: r.metrics,
         aois: r.summary.rows,
@@ -323,13 +336,21 @@ export default function ExperimentMode({ factor }) {
     return (
       <div className="observe">
         <div className="observe__stage">
-          <img
-            ref={paintingRef}
-            className="observe__painting"
-            src={useFlat ? sources[trial.art].simpleSrc : sources[trial.art].colorSrc}
-            alt="鑑賞する作品"
-            style={{ width: displayWidth, height: displayHeight, filter }}
-          />
+          <div className="experiment__paintingBox" style={{ width: displayWidth, height: displayHeight }}>
+            <img
+              ref={paintingRef}
+              className="observe__painting"
+              src={useFlat ? sources[trial.art].simpleSrc : sources[trial.art].colorSrc}
+              alt="鑑賞する作品"
+              style={{ width: displayWidth, height: displayHeight, filter }}
+            />
+            {guide && GUIDE_TARGETS[trial.art]?.[guideStep] && (
+              <div
+                className="experiment__guideMark"
+                style={{ left: `${GUIDE_TARGETS[trial.art][guideStep].u * 100}%`, top: `${GUIDE_TARGETS[trial.art][guideStep].v * 100}%` }}
+              />
+            )}
+          </div>
         </div>
         <div className="observe__progress" style={{ animationDuration: `${DURATION_SEC}s` }} />
       </div>
@@ -383,6 +404,7 @@ export default function ExperimentMode({ factor }) {
           <>
             <h1>実験: {factorInfo.label}</h1>
             <p>{factorInfo.intro}</p>
+            {guide && <p className="observe__note">【精度の確認用】鑑賞中に、見る場所の印が{GUIDE_STEP_MS / 1000}秒ごとに移ります。印の中心を見てください。</p>}
             <p>
               3つの作品（室内画・風景画・人物画）を、1作品{DURATION_SEC}秒ずつ順に鑑賞します。1人が同じ作品を見るのは1回です。
               作品と条件の組み合わせは、グループ番号で決まります。

@@ -196,6 +196,34 @@ body {
   display: block;
 }
 
+/* 【一時的】誘導表示(&guide=1)。作品の上に、見る場所の印を出す */
+.experiment__paintingBox {
+  position: relative;
+}
+
+.experiment__guideMark {
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  margin: -13px 0 0 -13px;
+  border: 3px solid #ff2a2a;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px #fff, 0 0 0 4px #000;
+  pointer-events: none;
+}
+
+.experiment__guideMark::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  margin: -2px 0 0 -2px;
+  border-radius: 50%;
+  background: #ff2a2a;
+}
+
 .observe__progress {
   position: absolute;
   left: 0;
