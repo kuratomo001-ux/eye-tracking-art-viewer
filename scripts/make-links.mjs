@@ -1,6 +1,6 @@
 // 参加者に配る実験のリンク(グループA・B・C)を作る。
 // 使い方: node scripts/make-links.mjs <Apps ScriptのURL> [合言葉] [factor=info] [cam]
-//   cam: カメラの解像度(480/720/1080)。付けなければ既定(1080)。試すときだけ指定する
+//   cam: カメラの解像度(480/720/1080)。付けなければ既定(720)。試すときだけ指定する
 //   例: node scripts/make-links.mjs "https://script.google.com/macros/s/xxxx/exec" himitsu
 // 合言葉は、Apps Scriptの TOKEN と同じ値にする(付けなくてもよい)。
 const [endpoint, token, factor = "info", cam] = process.argv.slice(2);

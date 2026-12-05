@@ -26,7 +26,7 @@ export class GazeTracker extends EventTarget {
   // マウス座標での代用は行わない(視線のみで動作させるため)。
   // 戻り値は "webgazer"(成功) または "unavailable"(カメラ無し・権限拒否・
   // スクリプト読み込み失敗など)。
-  // options.cameraHeight: カメラの希望の高さ(480/720/1080。既定1080)。
+  // options.cameraHeight: カメラの希望の高さ(480/720/1080)。指定なしは既定(720)。
   async start({ cameraHeight } = {}) {
     if (!window.webgazer) {
       await this.#loadWebgazerScript();

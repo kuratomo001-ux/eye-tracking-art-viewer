@@ -95,14 +95,15 @@ near(creditedShare([{ t: 0 }, { t: 100 }, { t: 2100 }, { t: 2200 }], 3000), (100
 assert.equal(creditedShare([], 3000), 0);
 assert.equal(creditedShare([{ t: 0 }, { t: 100 }], 0), null);
 
-// カメラの指定: 480/720/1080だけ受け付け、それ以外は1080
-assert.equal(readCameraHeight(""), 1080);
+// カメラの指定: 480/720/1080だけ受け付け、それ以外は既定の720
+assert.equal(readCameraHeight(""), 720);
+assert.equal(readCameraHeight("?cam=1080"), 1080);
 assert.equal(readCameraHeight("?cam=720"), 720);
 assert.equal(readCameraHeight("?mode=experiment&cam=480"), 480);
-assert.equal(readCameraHeight("?cam=999"), 1080);
-assert.equal(readCameraHeight("?cam=constructor"), 1080);
+assert.equal(readCameraHeight("?cam=999"), 720);
+assert.equal(readCameraHeight("?cam=constructor"), 720);
 assert.deepEqual(cameraConstraints(720).video.width, { min: 640, ideal: 1280, max: 1280 });
 assert.deepEqual(cameraConstraints(480).video.height, { min: 480, ideal: 480, max: 480 });
-assert.deepEqual(cameraConstraints(undefined).video.width, { min: 640, ideal: 1920, max: 1920 });
+assert.deepEqual(cameraConstraints(1080).video.width, { min: 640, ideal: 1920, max: 1920 });
 
 console.log("すべて一致");
