@@ -5,6 +5,7 @@
 import { config } from "./config.js";
 import { OneEuroFilter } from "./oneEuroFilter.js";
 import { MedianFilter } from "./medianFilter.js";
+import { cameraConstraints } from "./cameraOption.js";
 
 const WEBGAZER_SCRIPT_SRC = "https://webgazer.cs.brown.edu/webgazer.js";
 
@@ -25,13 +26,14 @@ export class GazeTracker extends EventTarget {
   // マウス座標での代用は行わない(視線のみで動作させるため)。
   // 戻り値は "webgazer"(成功) または "unavailable"(カメラ無し・権限拒否・
   // スクリプト読み込み失敗など)。
-  async start() {
+  // options.cameraHeight: カメラの希望の高さ(480/720/1080。既定1080)。
+  async start({ cameraHeight } = {}) {
     if (!window.webgazer) {
       await this.#loadWebgazerScript();
     }
 
     if (window.webgazer) {
-      const ok = await this.#startWebGazer();
+      const ok = await this.#startWebGazer(cameraHeight);
       this.#mode = ok ? "webgazer" : "unavailable";
     } else {
       this.#mode = "unavailable";
@@ -54,6 +56,13 @@ export class GazeTracker extends EventTarget {
 
   // WebGazerが画面に出す、自分の顔のカメラ映像の表示切替。鑑賞中は、参加者が自分の顔を見て
   // 視線が影響を受けないよう、隠す。
+  // 実際にカメラから届いている映像の大きさ(希望どおりとは限らない)。取れなければnull。
+  getVideoSize() {
+    const id = window.webgazer?.params?.videoElementId ?? "webgazerVideoFeed";
+    const el = document.getElementById(id);
+    return el?.videoWidth ? { width: el.videoWidth, height: el.videoHeight } : null;
+  }
+
   setVideoVisible(visible) {
     window.webgazer?.showVideoPreview(visible);
   }
@@ -81,7 +90,7 @@ export class GazeTracker extends EventTarget {
     });
   }
 
-  async #startWebGazer() {
+  async #startWebGazer(cameraHeight) {
     const webgazer = window.webgazer;
     try {
       // TFFacemeshトラッカー(現行版で唯一選択可能)はMediaPipeのFaceMesh
@@ -92,13 +101,7 @@ export class GazeTracker extends EventTarget {
       // Webカメラの取得解像度を上げる(デフォルトはideal 640x480)。
       // 顔・瞳の特徴をより高精細に取得でき、精度向上が期待できる。
       // カメラが対応していない場合はブラウザ側で可能な範囲に丸められる。
-      webgazer.params.camConstraints = {
-        video: {
-          width: { min: 640, ideal: 1920, max: 1920 },
-          height: { min: 480, ideal: 1080, max: 1080 },
-          facingMode: "user",
-        },
-      };
+      webgazer.params.camConstraints = cameraConstraints(cameraHeight);
 
       await webgazer
         // weightedRidgeは直近のデータを重視するため、注視方式の

@@ -45,3 +45,15 @@ export function pxToDegrees(px, viewing) {
   const cm = (px / viewing.screenWidthPx) * viewing.screenWidthCm;
   return (2 * Math.atan(cm / (2 * viewing.distanceCm)) * 180) / Math.PI;
 }
+
+// 鑑賞時間のうち、領域の滞在時間に数えられる時間の割合(0〜1)。
+// aoi.jsの滞在時間は、次のサンプルまでの間隔を、maxGapMsを上限にして足す。
+// 記録が細かく取れていれば、ほぼ1になる。顔が外れるなどで長く途切れると、その分が減る。
+// 記録の頻度(Hz)が低くても、間隔がmaxGapMs以内なら、1になる。
+export function creditedShare(samples, elapsedMs, maxGapMs = 200) {
+  if (!(elapsedMs > 0)) return null;
+  if (samples.length < 2) return 0;
+  let credited = 0;
+  for (let i = 0; i + 1 < samples.length; i++) credited += Math.min(samples[i + 1].t - samples[i].t, maxGapMs);
+  return Math.min(1, credited / elapsedMs);
+}

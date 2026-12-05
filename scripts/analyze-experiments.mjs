@@ -6,7 +6,8 @@
 // オプション:
 //   --out <フォルダ>       出力先(既定: analysis)。中身は report.html と、trials.csv / summary.csv / aoi-share.csv
 //   --threshold <ms>       「注目した」とみなす累積滞在時間(既定: 1000)。生のサンプルから集計し直す
-//   --min-rate <Hz>        視線の取得頻度がこれ未満の試行は除く(既定: 10)
+//   --min-rate <Hz>        視線の取得頻度がこれ未満の試行は除く(既定: 5。滞在時間は、間隔が200ms以内のサンプルで数えるので、5Hzが下限の目安)
+//   --min-coverage <割合>  滞在時間に数えられる時間が、鑑賞時間のこの割合に満たない試行は除く(既定: 0.8。顔が外れて長く途切れた試行を除く。生のサンプルがある場合のみ)
 //   --min-samples <個>     サンプルがこれ未満の試行は除く(既定: 100)
 //   --max-outside <割合>   視線が作品の外にあった割合がこれを超える試行は除く(既定: 0.4)
 //   --include-all          上の除外をしない
@@ -20,10 +21,11 @@ import path from "node:path";
 import { AOIS_BY_ART } from "../src/data/aois.js";
 import { computeAttentionTimes, computeDwell, computeVisits, summarizeAttention } from "../src/lib/aoi.js";
 import { FACTORS } from "../src/lib/experimentPlan.js";
+import { creditedShare } from "../src/lib/gazeMetrics.js";
 import { ARTWORKS } from "../src/artworks.js";
 
 // ---------- 引数 ----------
-const opt = { out: "analysis", threshold: 1000, minRate: 10, minSamples: 100, maxOutside: 0.4, includeAll: false };
+const opt = { out: "analysis", threshold: 1000, minRate: 5, minSamples: 100, maxOutside: 0.4, minCoverage: 0.8, includeAll: false };
 const inputs = [];
 const args = process.argv.slice(2);
 const usage = () => {
@@ -42,6 +44,7 @@ for (let i = 0; i < args.length; i++) {
   else if (a === "--min-rate") opt.minRate = num();
   else if (a === "--min-samples") opt.minSamples = num();
   else if (a === "--max-outside") opt.maxOutside = num();
+  else if (a === "--min-coverage") opt.minCoverage = num();
   else if (a === "--include-all") opt.includeAll = true;
   else if (a === "--help" || a === "-h") {
     usage();
@@ -138,6 +141,7 @@ const rows = allTrials.map(({ s, t }) => {
     levelLabel: levelOf(factor, level)?.label ?? level,
     seconds: elapsedS,
     samples: t.sampleCount ?? t.samples?.length ?? 0,
+    credited: t.samples?.length && elapsedS > 0 ? creditedShare(t.samples, t.elapsedMs) : null,
     rateHz: elapsedS > 0 ? (t.sampleCount ?? t.samples?.length ?? 0) / elapsedS : null,
     outside: outsideShare,
     dispersion: useDeg ? t.metrics?.dispersionDeg : t.metrics?.dispersionPx,
@@ -157,6 +161,7 @@ const rows = allTrials.map(({ s, t }) => {
   // 除外の理由
   row.flags = [];
   if (row.rateHz === null || row.rateHz < opt.minRate) row.flags.push(`取得頻度が低い(${fmt(row.rateHz)}Hz)`);
+  if (row.credited !== null && row.credited < opt.minCoverage) row.flags.push(`記録の途切れが多い(数えられる時間${pct(row.credited)})`);
   if (row.samples < opt.minSamples) row.flags.push(`サンプルが少ない(${row.samples}個)`);
   if (row.outside === null || row.outside > opt.maxOutside) row.flags.push(`作品の外が多い(${pct(row.outside)})`);
   if (row.dispersion == null) row.flags.push("指標が計算できていない");
@@ -216,7 +221,7 @@ const trialsCsv = toCsv(
   [
     ["ファイル", (r) => r.file], ["参加者", (r) => r.participant], ["グループ", (r) => r.group],
     ["要因", (r) => FACTORS[r.factor].label], ["作品", (r) => r.art], ["種類", (r) => r.genre], ["見た順", (r) => r.position],
-    ["条件", (r) => r.levelLabel], ["鑑賞秒", (r) => r.seconds], ["サンプル数", (r) => r.samples], ["取得頻度Hz", (r) => r.rateHz],
+    ["条件", (r) => r.levelLabel], ["鑑賞秒", (r) => r.seconds], ["サンプル数", (r) => r.samples], ["取得頻度Hz", (r) => r.rateHz], ["滞在に数えられる時間の割合", (r) => r.credited],
     ["作品の外の割合", (r) => r.outside], [`散らばり(${unit})`, (r) => r.dispersion], [`移動距離(${unit})`, (r) => r.path],
     ["中心からの平均距離", (r) => r.center], ["散らばり(作品の幅=1)", (r) => r.dispersionRel], ["移動距離(作品の幅=1)", (r) => r.pathRel], ["注目した領域数", (r) => r.attendedCount], ["領域数", (r) => r.regionCount],
     ["最初に注目した領域", (r) => r.firstAttended], ["集計に使った", (r) => (used.includes(r) ? "はい" : "いいえ")],
@@ -316,7 +321,7 @@ let html = "";
 const participants = new Set(rows.map((r) => `${r.participant}`));
 html += `<section><h2>データの確認</h2>
 <p>読み込んだファイル: ${sessions.length}個（${[...participants].length}人分の参加者ID）／試行: ${rows.length}／集計に使った試行: ${used.length}／除外: ${excluded.length}。「注目した」の閾値は${opt.threshold}ms。</p>
-<p class="muted">除外の基準: 取得頻度${opt.minRate}Hz未満、サンプル${opt.minSamples}個未満、作品の外が${Math.round(opt.maxOutside * 100)}%超${opt.includeAll ? "（今回は --include-all で除外していない）" : ""}。視線の精度そのものは実験モードのJSONに入らないので、精度の悪い人はここでは見分けられない。精度検証モードの結果と合わせて確認すること。</p>`;
+<p class="muted">除外の基準: 取得頻度${opt.minRate}Hz未満、滞在に数えられる時間が鑑賞時間の${Math.round(opt.minCoverage * 100)}%未満、サンプル${opt.minSamples}個未満、作品の外が${Math.round(opt.maxOutside * 100)}%超${opt.includeAll ? "（今回は --include-all で除外していない）" : ""}。視線の精度そのものは実験モードのJSONに入らないので、精度の悪い人はここでは見分けられない。精度検証モードの結果と合わせて確認すること。</p>`;
 if (skipped.length) html += `<p class="warn">読み込まなかったファイル: ${skipped.map(([f, w]) => `${esc(path.basename(f))}（${esc(w)}）`).join("、")}</p>`;
 if (excluded.length) html += table(["ファイル", "参加者", "作品", "条件", "除外の理由"], excluded.map((r) => [esc(r.file), esc(r.participant), esc(ARTWORKS[r.art]?.title ?? r.art), esc(r.levelLabel), esc(r.flags.join(" / "))]));
 html += "</section>";

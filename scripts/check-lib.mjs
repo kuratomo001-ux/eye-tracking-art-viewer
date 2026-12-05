@@ -2,7 +2,8 @@
 // 使い方: node scripts/check-lib.mjs  (依存なし。失敗すると例外で止まる)
 import assert from "node:assert/strict";
 import { buildPlan, displayFor } from "../src/lib/experimentPlan.js";
-import { dispersion, meanCenterDistance, pathLength, pxToDegrees } from "../src/lib/gazeMetrics.js";
+import { creditedShare, dispersion, meanCenterDistance, pathLength, pxToDegrees } from "../src/lib/gazeMetrics.js";
+import { cameraConstraints, readCameraHeight } from "../src/lib/cameraOption.js";
 import { buildSubmission, deviceInfo, newParticipantId, newSubmissionId, readOnlineParams, sendSubmission } from "../src/lib/onlineCollection.js";
 
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} ≒ ${b}`);
@@ -86,5 +87,22 @@ assert.deepEqual(await sendSubmission("x", "b", { fetchFn: fakeRes({ ok: true })
 assert.equal((await sendSubmission("x", "b", { fetchFn: fakeRes({ ok: false, error: "token" }) })).ok, false);
 assert.equal((await sendSubmission("x", "b", { fetchFn: async () => { throw new TypeError("Failed to fetch"); } })).ok, false);
 assert.equal((await sendSubmission("x", "b", { fetchFn: async () => ({ status: 200, json: async () => { throw new SyntaxError("not json"); } }) })).ok, false, "返事が読めなければ、成功とはしない");
+
+// 記録される時間の割合: 100ms間隔で3秒 → 1。頻度が5Hz(200ms間隔)でも 1。2秒の途切れが1回あれば、その分が減る。
+near(creditedShare(Array.from({ length: 31 }, (_, i) => ({ t: i * 100 })), 3000), 1);
+near(creditedShare(Array.from({ length: 16 }, (_, i) => ({ t: i * 200 })), 3000), 1);
+near(creditedShare([{ t: 0 }, { t: 100 }, { t: 2100 }, { t: 2200 }], 3000), (100 + 200 + 100) / 3000);
+assert.equal(creditedShare([], 3000), 0);
+assert.equal(creditedShare([{ t: 0 }, { t: 100 }], 0), null);
+
+// カメラの指定: 480/720/1080だけ受け付け、それ以外は1080
+assert.equal(readCameraHeight(""), 1080);
+assert.equal(readCameraHeight("?cam=720"), 720);
+assert.equal(readCameraHeight("?mode=experiment&cam=480"), 480);
+assert.equal(readCameraHeight("?cam=999"), 1080);
+assert.equal(readCameraHeight("?cam=constructor"), 1080);
+assert.deepEqual(cameraConstraints(720).video.width, { min: 640, ideal: 1280, max: 1280 });
+assert.deepEqual(cameraConstraints(480).video.height, { min: 480, ideal: 480, max: 480 });
+assert.deepEqual(cameraConstraints(undefined).video.width, { min: 640, ideal: 1920, max: 1920 });
 
 console.log("すべて一致");

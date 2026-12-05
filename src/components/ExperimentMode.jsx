@@ -7,6 +7,7 @@ import { AOIS_BY_ART } from "../data/aois.js";
 import { artworkSources } from "../artworks.js";
 import CalibrationScreen from "./CalibrationScreen.jsx";
 import { CALIBRATION_POINTS, CLICKS_PER_POINT } from "../lib/calibrationPlan.js";
+import { readCameraHeight } from "../lib/cameraOption.js";
 import AoiFigure from "./AoiFigure.jsx";
 import { buildSubmission, deviceInfo, newParticipantId, newSubmissionId, readOnlineParams, sendSubmission } from "../lib/onlineCollection.js";
 
@@ -91,11 +92,12 @@ export default function ExperimentMode({ factor }) {
     [form.distanceCm, form.screenWidthCm],
   );
 
+  const cameraHeight = useMemo(() => readCameraHeight(window.location.search), []);
   const handleStart = useCallback(async () => {
     setPhase("starting");
-    const mode = await trackerRef.current.start();
+    const mode = await trackerRef.current.start({ cameraHeight });
     setPhase(mode === "webgazer" ? "calibrating" : "unavailable");
-  }, []);
+  }, [cameraHeight]);
   const handleCalibrate = useCallback((x, y) => trackerRef.current.calibrate(x, y), []);
   const calibrationCountRef = useRef(0); // 較正を終えた回数(やり直しを含む)
   const handleCalibrationComplete = useCallback(() => {
@@ -200,6 +202,7 @@ export default function ExperimentMode({ factor }) {
         thresholdMs: THRESHOLD_MS,
         minVisitMs: MIN_VISIT_MS,
         fixationMs: FIXATION_MS,
+        camera: { requestedHeight: cameraHeight, video: trackerRef.current?.getVideoSize() ?? null },
         calibration: { points: CALIBRATION_POINTS.length, clicksPerPoint: CLICKS_PER_POINT, count: calibrationCountRef.current },
         plan: plan.map((t) => ({ position: t.position, art: t.art, level: t.level })),
         submissionId: submissionIdRef.current,
