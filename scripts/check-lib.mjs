@@ -2,7 +2,7 @@
 // 使い方: node scripts/check-lib.mjs  (依存なし。失敗すると例外で止まる)
 import assert from "node:assert/strict";
 import { buildPlan, displayFor } from "../src/lib/experimentPlan.js";
-import { creditedShare, fixationOffset, shiftSamples, dispersion, meanCenterDistance, pathLength, pxToDegrees } from "../src/lib/gazeMetrics.js";
+import { creditedShare, dispersion, meanCenterDistance, pathLength, pxToDegrees } from "../src/lib/gazeMetrics.js";
 import { cameraConstraints, readCameraHeight } from "../src/lib/cameraOption.js";
 import { buildSubmission, deviceInfo, newParticipantId, newSubmissionId, readOnlineParams, sendSubmission } from "../src/lib/onlineCollection.js";
 
@@ -106,15 +106,5 @@ assert.deepEqual(cameraConstraints(720).video.width, { min: 640, ideal: 1280, ma
 assert.deepEqual(cameraConstraints(480).video.height, { min: 480, ideal: 480, max: 480 });
 assert.deepEqual(cameraConstraints(1080).video.width, { min: 640, ideal: 1920, max: 1920 });
 
-// 「＋」でのずれ: 最初の500msは使わず、中央値で求める
-{
-  const fx = [{ t: 100, x: 0, y: 0 }, { t: 600, x: 110, y: 85 }, { t: 800, x: 100, y: 80 }, { t: 1000, x: 900, y: 80 }, { t: 1200, x: 90, y: 75 }];
-  const o = fixationOffset(fx, { x: 0, y: 0 });
-  near(o.dx, 105); near(o.dy, 80); assert.equal(o.n, 4);
-  assert.equal(fixationOffset([{ t: 100, x: 5, y: 5 }], { x: 0, y: 0 }), null);
-  assert.equal(fixationOffset(fx, null), null);
-  const sh = shiftSamples([{ t: 0, x: 600, y: 380, u: 0, v: 0 }], { dx: 100, dy: 80 }, { leftPx: 0, topPx: 0, widthPx: 1000, heightPx: 600 });
-  near(sh[0].x, 500); near(sh[0].y, 300); near(sh[0].u, 0.5); near(sh[0].v, 0.5);
-}
 
 console.log("すべて一致");

@@ -58,29 +58,3 @@ export function creditedShare(samples, elapsedMs, maxGapMs = 200) {
   return Math.min(1, credited / elapsedMs);
 }
 
-// ---- 中央の「＋」を使ったずれの補正(ドリフト補正) ----
-// 各作品の前に、画面中央の「＋」を1.5秒見てもらう。その間の視線が「＋」からどれだけ離れていたかを、
-// その作品のずれとみなす。最初のfromMsは、視線が「＋」へ移る途中なので使わない。
-// 外れ値に強いよう、中央値を使う。samplesは { t(＋を出してからのms), x, y }。
-export function fixationOffset(samples, center, { fromMs = 500 } = {}) {
-  const use = samples.filter((s) => s.t >= fromMs);
-  if (use.length === 0 || !center) return null;
-  const median = (a) => {
-    const v = [...a].sort((p, q) => p - q);
-    const m = Math.floor(v.length / 2);
-    return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
-  };
-  const dx = median(use.map((s) => s.x)) - center.x;
-  const dy = median(use.map((s) => s.y)) - center.y;
-  return { dx, dy, distance: Math.hypot(dx, dy), n: use.length };
-}
-
-// ずれ(dx, dy)を差し引いたサンプルを返す。作品の中の位置(u, v)も、表示位置から計算し直す。
-// display: { leftPx, topPx, widthPx, heightPx }。平行なずれだけを直す(画面の端ほど大きいずれは直らない)。
-export function shiftSamples(samples, offset, display) {
-  return samples.map((s) => {
-    const x = s.x - offset.dx;
-    const y = s.y - offset.dy;
-    return { ...s, x, y, u: (x - display.leftPx) / display.widthPx, v: (y - display.topPx) / display.heightPx };
-  });
-}

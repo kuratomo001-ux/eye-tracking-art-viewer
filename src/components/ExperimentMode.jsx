@@ -117,7 +117,7 @@ export default function ExperimentMode({ factor }) {
   const displayHeight = Math.round(displayWidth / aspect);
 
   // 中央の十字を見せてから、作品を出す。
-  // 「＋」を見ている間の視線も記録する。分析のときに、ずれの補正(ドリフト補正)に使う。
+  // 「＋」を見ている間の視線も記録する(データとして残すだけ。これを使ったずれの補正は、試して精度が下がったため外した)。
   useEffect(() => {
     if (phase !== "fixation") return;
     const tracker = trackerRef.current;
