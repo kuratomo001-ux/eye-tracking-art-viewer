@@ -91,9 +91,9 @@ body {
 
 .calibration__done {
   position: absolute;
-  bottom: 40px;
+  top: 70%; /* 3x3の点(50%と90%の行)の間。点と重ならない */
   left: 50%;
-  transform: translateX(-50%);
+  transform: translate(-50%, -50%);
   font-size: 16px;
   padding: 10px 20px;
   cursor: pointer;
