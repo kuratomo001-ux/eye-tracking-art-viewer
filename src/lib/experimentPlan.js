@@ -22,9 +22,8 @@ export const FACTORS = {
   size: {
     label: "画面サイズ",
     intro:
-      "同じ絵を、大・中・小のどれかの大きさで見せます。大きさの違いで、見る場所や視線の動きが変わるかを調べます。" +
-      "大きさは視角で比べるため、画面までの距離と画面の横幅の入力が必要です。",
-    needsViewing: true,
+      "同じ絵を、大・中・小のどれかの大きさで見せます。大きさの違いで、見る場所や視線の動きが変わるかを調べます。",
+    needsViewing: false,
     levels: [
       { id: "large", label: "大" },
       { id: "medium", label: "中" },

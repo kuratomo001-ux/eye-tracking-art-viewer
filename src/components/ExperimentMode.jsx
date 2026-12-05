@@ -38,8 +38,6 @@ export default function ExperimentMode({ factor }) {
   const [form, setForm] = useState({
     participantId: isOnline ? newParticipantId() : "",
     group: online.group ?? 1,
-    distanceCm: "",
-    screenWidthCm: "",
   });
   const [agreed, setAgreed] = useState(false);
   const consentAtRef = useRef(null);
@@ -83,14 +81,9 @@ export default function ExperimentMode({ factor }) {
   }, [phase]);
 
   const set = (key) => (value) => setForm((f) => ({ ...f, [key]: value }));
-  const viewing = useMemo(
-    () => ({
-      distanceCm: Number(form.distanceCm) || null,
-      screenWidthCm: Number(form.screenWidthCm) || null,
-      screenWidthPx: window.screen.width,
-    }),
-    [form.distanceCm, form.screenWidthCm],
-  );
+  // 見る距離と画面の横幅は聞かない(参加者の入力が不正確で、視角への換算に使えないため)。
+  // 視角(度)の値はnullになり、指標はpxで記録する。保存データの形は、以前のファイルとそろえて残す。
+  const viewing = useMemo(() => ({ distanceCm: null, screenWidthCm: null, screenWidthPx: window.screen.width }), []);
 
   const cameraHeight = useMemo(() => readCameraHeight(window.location.search), []);
   const handleStart = useCallback(async () => {
@@ -414,23 +407,6 @@ export default function ExperimentMode({ factor }) {
                   </label>
                 )}
               </fieldset>
-              <fieldset>
-                <legend>見る距離と画面（視角に換算）{factorInfo.needsViewing ? "（必須）" : ""}</legend>
-                {isOnline && !factorInfo.needsViewing && <p className="observe__note">わからなければ、空欄で構いません。</p>}
-                <label className="observe__check">
-                  画面までの距離（cm）:{" "}
-                  <input type="number" min="0" value={form.distanceCm} onChange={(e) => set("distanceCm")(e.target.value)} />
-                </label>
-                <label className="observe__check">
-                  画面の横幅（cm）:{" "}
-                  <input
-                    type="number"
-                    min="0"
-                    value={form.screenWidthCm}
-                    onChange={(e) => set("screenWidthCm")(e.target.value)}
-                  />
-                </label>
-              </fieldset>
             </div>
             <p className="observe__note">
               このグループの順番と条件:{" "}
@@ -438,7 +414,7 @@ export default function ExperimentMode({ factor }) {
                 .map((t) => `${t.position + 1}. ${sources[t.art].genre}（${levelLabel(factor, t.level)}）`)
                 .join(" → ")}
             </p>
-            <button onClick={handleStart} disabled={factorInfo.needsViewing && !(viewing.distanceCm && viewing.screenWidthCm)}>
+            <button onClick={handleStart}>
               Webカメラを起動して開始
             </button>
           </>
@@ -579,7 +555,7 @@ export default function ExperimentMode({ factor }) {
             ))}
             <p className="observe__note">
               散らばり＝視線の重心からの距離。移動距離＝視線の動いた長さの合計。
-              画面までの距離と画面の横幅を入れていれば度、入れていなければpxで表示します。
+              単位はpx（画面の画素）です。
             </p>
             <div className="observe__actions">
               <button onClick={download}>結果をJSONで保存</button>
