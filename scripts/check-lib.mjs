@@ -121,4 +121,34 @@ assert.deepEqual(cameraConstraints(1080).video.width, { min: 640, ideal: 1920, m
   near(sh[0].x, 500); near(sh[0].y, 300); near(sh[0].u, 0.5); near(sh[0].v, 0.5);
 }
 
+// ぼかした領域と距離(aoiSoft.js)。表示は 1000x1000px、作品の左上が画面の(0,0)。
+{
+  const { gaussianOffsets, sigmaFromError, computeSoftDwell, distanceToPolygonPx, computeNearness } = await import("../src/lib/aoiSoft.js");
+  const disp = { leftPx: 0, topPx: 0, widthPx: 1000, heightPx: 1000 };
+  const off = gaussianOffsets(30);
+  near(off.reduce((s, o) => s + o.w, 0), 1);
+  assert.deepEqual(gaussianOffsets(0), [{ dx: 0, dy: 0, w: 1 }]);
+  near(sigmaFromError(Math.sqrt(Math.PI / 2) * 40), 40);
+  // 左半分(u<0.5)の領域。境界の上の点は、ぼかすと約半分が入る。境界から遠い点は、ほぼ全部が入る
+  const left = [{ id: "L", polygon: [[0, 0], [0.5, 0], [0.5, 1], [0, 1]] }];
+  const onEdge = [{ t: 0, x: 500, y: 500 }, { t: 100, x: 500, y: 500 }];
+  const far = [{ t: 0, x: 200, y: 500 }, { t: 100, x: 200, y: 500 }];
+  const a = computeSoftDwell(onEdge, left, disp, 40);
+  assert.ok(Math.abs(a.dwellMs.L / a.totalMs - 0.5) < 0.08, "境界の上は約半分");
+  const b = computeSoftDwell(far, left, disp, 40);
+  assert.ok(b.dwellMs.L / b.totalMs > 0.99, "遠い点はほぼ全部");
+  // 距離: 一辺200pxの正方形(400〜600px)。内側は0、右に50px外は50、斜めは角までの距離
+  const sq = [[0.4, 0.4], [0.6, 0.4], [0.6, 0.6], [0.4, 0.6]];
+  assert.equal(distanceToPolygonPx(500, 500, sq, disp), 0);
+  near(distanceToPolygonPx(650, 500, sq, disp), 50);
+  near(distanceToPolygonPx(630, 640, sq, disp), 50);
+  // 近さ: 半分の時間は内側、半分は80px外 → 50px以内は半分、平均距離は40px
+  const nr = computeNearness(
+    [{ t: 0, x: 500, y: 500 }, { t: 100, x: 680, y: 500 }, { t: 200, x: 680, y: 500 }],
+    [{ id: "S", polygon: sq }, { id: "all", catchAll: true, polygon: [[0, 0], [1, 0], [1, 1], [0, 1]] }],
+    disp, 50,
+  );
+  near(nr.S.nearShare, 0.5); near(nr.S.meanDistancePx, 40); assert.equal(nr.all, undefined);
+}
+
 console.log("すべて一致");

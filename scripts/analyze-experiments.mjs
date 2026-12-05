@@ -4,7 +4,7 @@
 //   node scripts/analyze-experiments.mjs <JSONファイルかフォルダ...> [オプション]
 //   例: node scripts/analyze-experiments.mjs data/ --out analysis
 // オプション:
-//   --out <フォルダ>       出力先(既定: analysis)。中身は report.html と、trials.csv / summary.csv / aoi-share.csv
+//   --out <フォルダ>       出力先(既定: analysis)。中身は report.html と、trials.csv / summary.csv / aoi-share.csv / aoi-extra.csv
 //   --threshold <ms>       「注目した」とみなす累積滞在時間(既定: 1000)。生のサンプルから集計し直す
 //   --min-rate <Hz>        視線の取得頻度がこれ未満の試行は除く(既定: 5。滞在時間は、間隔が200ms以内のサンプルで数えるので、5Hzが下限の目安)
 //   --min-coverage <割合>  滞在時間に数えられる時間が、鑑賞時間のこの割合に満たない試行は除く(既定: 0.8。顔が外れて長く途切れた試行を除く。生のサンプルがある場合のみ)
@@ -13,6 +13,9 @@
 //   --include-all          上の除外をしない
 //   --correct              較正の直後の「確認の点」で測ったずれを、視線に足して直してから集計する(平行なずれだけを直す)。
 //                          確認の点の記録がない古いファイルは、補正しない
+//   --soft-sigma <px>      ぼかした領域の、ぼかす大きさσ(px)を全員同じ値にする(既定: 参加者ごとに、確認の点の誤差から決める。
+//                          記録がないときは60px)
+//   --near <px>            「領域からこの距離以内にいた時間の割合」の距離(既定: 50px)
 //   --max-error <px>       確認の点での誤差(補正前、点ごとの距離の平均)がこれを超える試行は除く(既定: 除かない)
 //
 // 保存したJSONは参加者のデータなので、公開リポジトリにコミットしない(data/ と analysis/ は .gitignore 済み)。
@@ -25,10 +28,13 @@ import { AOIS_BY_ART } from "../src/data/aois.js";
 import { computeAttentionTimes, computeDwell, computeVisits, summarizeAttention } from "../src/lib/aoi.js";
 import { FACTORS } from "../src/lib/experimentPlan.js";
 import { applyOffset, creditedShare, meanCenterDistance, validationOffset } from "../src/lib/gazeMetrics.js";
+import { computeNearness, computeSoftDwell, sigmaFromError } from "../src/lib/aoiSoft.js";
 import { ARTWORKS } from "../src/artworks.js";
 
 // ---------- 引数 ----------
-const opt = { out: "analysis", threshold: 1000, minRate: 5, minSamples: 100, maxOutside: 0.4, minCoverage: 0.8, includeAll: false, correct: false, maxError: null };
+const opt = { out: "analysis", threshold: 1000, minRate: 5, minSamples: 100, maxOutside: 0.4, minCoverage: 0.8, includeAll: false, correct: false, maxError: null, softSigma: null, near: 50 };
+// ぼかした領域のσ(px)。確認の点の記録があれば、その参加者の誤差から決める。無いときに使う値
+const DEFAULT_SOFT_SIGMA = 60;
 const inputs = [];
 const args = process.argv.slice(2);
 const usage = () => {
@@ -50,6 +56,8 @@ for (let i = 0; i < args.length; i++) {
   else if (a === "--min-coverage") opt.minCoverage = num();
   else if (a === "--include-all") opt.includeAll = true;
   else if (a === "--correct") opt.correct = true;
+  else if (a === "--soft-sigma") opt.softSigma = num();
+  else if (a === "--near") opt.near = num();
   else if (a === "--max-error") opt.maxError = num();
   else if (a === "--help" || a === "-h") {
     usage();
@@ -136,6 +144,15 @@ const rows = allTrials.map(({ s, t }) => {
     outsideShare = inMs + outMs > 0 ? outMs / (inMs + outMs) : null;
     visits = t.visits ?? [];
   }
+  // 細かい領域のための集計: ぼかした領域(誤差の大きさσでぼかす)と、領域からの距離
+  const sigmaPx = opt.softSigma ?? (vo ? sigmaFromError(vo.error) : DEFAULT_SOFT_SIGMA);
+  const sigmaSource = opt.softSigma !== null ? "指定" : vo ? "確認の点" : "既定";
+  let softShare = null, nearness = null;
+  if (samples?.length && aois && t.display) {
+    const soft = computeSoftDwell(samples, aois, t.display, sigmaPx);
+    softShare = Object.fromEntries(Object.entries(soft.dwellMs).map(([id, ms]) => [id, soft.totalMs > 0 ? ms / soft.totalMs : null]));
+    nearness = computeNearness(samples, aois, t.display, opt.near);
+  }
   const real = regions.filter((r) => !aois?.find((a) => a.id === r.id)?.catchAll);
   const attended = regions.filter((r) => r.attended);
   const first = regions.find((r) => r.order === 1);
@@ -167,6 +184,10 @@ const rows = allTrials.map(({ s, t }) => {
     valDy: vo?.dy ?? null,
     valError: vo?.error ?? null,
     corrected,
+    sigmaPx,
+    sigmaSource,
+    softShare,
+    nearness,
     attendedCount: attended.length,
     regionCount: real.length || regions.length,
     coverage: regions.length ? attended.length / regions.length : null,
@@ -238,7 +259,7 @@ const trialsCsv = toCsv(
   [
     ["ファイル", (r) => r.file], ["参加者", (r) => r.participant], ["グループ", (r) => r.group],
     ["要因", (r) => FACTORS[r.factor].label], ["作品", (r) => r.art], ["種類", (r) => r.genre], ["見た順", (r) => r.position],
-    ["条件", (r) => r.levelLabel], ["鑑賞秒", (r) => r.seconds], ["サンプル数", (r) => r.samples], ["取得頻度Hz", (r) => r.rateHz], ["滞在に数えられる時間の割合", (r) => r.credited], ["確認の点での誤差(px)", (r) => r.valError], ["確認の点でのずれ・横(px)", (r) => r.valDx], ["確認の点でのずれ・縦(px)", (r) => r.valDy], ["補正した", (r) => (r.corrected ? "はい" : "いいえ")],
+    ["条件", (r) => r.levelLabel], ["鑑賞秒", (r) => r.seconds], ["サンプル数", (r) => r.samples], ["取得頻度Hz", (r) => r.rateHz], ["滞在に数えられる時間の割合", (r) => r.credited], ["確認の点での誤差(px)", (r) => r.valError], ["確認の点でのずれ・横(px)", (r) => r.valDx], ["確認の点でのずれ・縦(px)", (r) => r.valDy], ["補正した", (r) => (r.corrected ? "はい" : "いいえ")], ["ぼかす大きさσ(px)", (r) => r.sigmaPx], ["σの決め方", (r) => r.sigmaSource],
     ["作品の外の割合", (r) => r.outside], [`散らばり(${unit})`, (r) => r.dispersion], [`移動距離(${unit})`, (r) => r.path],
     ["中心からの平均距離", (r) => r.center], ["散らばり(作品の幅=1)", (r) => r.dispersionRel], ["移動距離(作品の幅=1)", (r) => r.pathRel], ["注目した領域数", (r) => r.attendedCount], ["領域数", (r) => r.regionCount],
     ["最初に注目した領域", (r) => r.firstAttended], ["集計に使った", (r) => (used.includes(r) ? "はい" : "いいえ")],
@@ -269,6 +290,20 @@ const aoiCsv = toCsv(
     ["注目した順", (x) => x.g.order], ["注目した時刻ms", (x) => x.g.attendedAtMs],
   ],
   aoiLong,
+);
+
+// 細かい領域のための集計(ぼかした領域・距離)。通常の割合と並べる
+const extraLong = [];
+for (const r of used) for (const a of AOIS_BY_ART[r.art] ?? []) {
+  extraLong.push({ r, a, hard: r.regions.find((g) => g.id === a.id)?.share ?? null, soft: r.softShare?.[a.id] ?? null, near: r.nearness?.[a.id]?.nearShare ?? null, dist: r.nearness?.[a.id]?.meanDistancePx ?? null });
+}
+const extraCsv = toCsv(
+  [
+    ["要因", (x) => FACTORS[x.r.factor].label], ["作品", (x) => x.r.art], ["条件", (x) => x.r.levelLabel], ["参加者", (x) => x.r.participant],
+    ["領域", (x) => x.a.label], ["通常の割合", (x) => x.hard], ["ぼかした割合", (x) => x.soft], ["ぼかす大きさσ(px)", (x) => x.r.sigmaPx], ["σの決め方", (x) => x.r.sigmaSource],
+    [`${opt.near}px以内にいた割合`, (x) => x.near], ["平均の距離(px)", (x) => x.dist],
+  ],
+  extraLong,
 );
 
 // ---------- 図(SVG) ----------
@@ -378,6 +413,17 @@ for (const f of factorsPresent) {
       return [g.length ? String(g.filter((r) => r.regions.find((x) => x.id === ar.id)?.order === 1).length) : "—", ords.length ? `${fmt(mean(ords), 1)}（${ords.length}人）` : "—"];
     })]));
   }
+  // 細かい領域のための集計(ぼかした領域・距離)
+  html += `<h3>細かい領域のための集計</h3><p class="muted">通常＝視線の点が領域の内か外かで数えた割合。ぼかし＝視線の点を誤差の大きさσでぼかし、領域に重なった分を数えた割合（σは参加者ごとに、確認の点の誤差から決める。記録がなければ${DEFAULT_SOFT_SIGMA}px）。${opt.near}px以内＝領域から${opt.near}px以内にいた時間の割合（領域どうしは重なるので、合計は100%にならない）。距離＝領域までの平均の距離（内側は0）。目のような小さな領域は、通常の割合だと、少しのずれで0になりやすい。</p>`;
+  for (const a of arts) {
+    const aois = AOIS_BY_ART[a].filter((x) => !x.catchAll);
+    html += `<h4>${esc(ARTWORKS[a]?.title ?? a)}</h4>` + table(["領域", ...levels.map((l) => `${esc(l.label)}: 通常 / ぼかし / ${opt.near}px以内 / 距離`)], aois.map((ar) => [esc(ar.label), ...levels.map((l) => {
+      const xs = extraLong.filter((x) => x.r.factor === f && x.r.art === a && x.r.level === l.id && x.a.id === ar.id);
+      if (!xs.length) return "—";
+      const m = (k) => mean(xs.map((x) => x[k]).filter((v) => v !== null));
+      return `${pct(m("hard"))} / ${pct(m("soft"))} / ${pct(m("near"))} / ${fmt(m("dist"), 0)}px`;
+    })]));
+  }
   html += "</section>";
 }
 
@@ -397,6 +443,7 @@ fs.writeFileSync(path.join(opt.out, "report.html"), report);
 fs.writeFileSync(path.join(opt.out, "trials.csv"), trialsCsv);
 fs.writeFileSync(path.join(opt.out, "summary.csv"), summaryCsv);
 fs.writeFileSync(path.join(opt.out, "aoi-share.csv"), aoiCsv);
+fs.writeFileSync(path.join(opt.out, "aoi-extra.csv"), extraCsv);
 
 console.log(`ファイル ${sessions.length}個 / 試行 ${rows.length} / 集計に使った ${used.length} / 除外 ${excluded.length}（閾値 ${opt.threshold}ms、単位 ${unit}、ずれの補正 ${opt.correct ? `あり ${rows.filter((r) => r.corrected).length}／${rows.length}試行` : "なし"}）`);
 for (const [f, why] of skipped) console.log(`  読み込まなかった: ${path.basename(f)}（${why}）`);
@@ -408,4 +455,4 @@ for (const f of factorsPresent) {
     console.log(`  ${(ARTWORKS[a]?.title ?? a).padEnd(10, "　")} ${l.label.padEnd(8, "　")} n=${g.length}  散らばり ${fmt(mean(vals(g, "dispersion")))}  移動 ${fmt(mean(vals(g, "path")))}  中心距離 ${fmt(mean(vals(g, "center")), 2)}  注目 ${pct(mean(vals(g, "coverage")))}`);
   }
 }
-console.log(`\n出力: ${path.resolve(opt.out)}/ （report.html, trials.csv, summary.csv, aoi-share.csv）`);
+console.log(`\n出力: ${path.resolve(opt.out)}/ （report.html, trials.csv, summary.csv, aoi-share.csv, aoi-extra.csv）`);
