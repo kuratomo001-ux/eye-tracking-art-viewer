@@ -58,3 +58,40 @@ export function creditedShare(samples, elapsedMs, maxGapMs = 200) {
   return Math.min(1, credited / elapsedMs);
 }
 
+
+// ---- 較正の直後の「確認の点」で測ったずれ ----
+// points: [{ x, y, samples: [{ t, x, y }] }](x, y は印の中心、tは印を出してからのms)。
+// 各点で、最初のskipMsを除いた視線の中央値と、印の位置との差を求め、全点で平均する。
+// 戻り値の dx, dy は「視線に足すと印に近づく量」(印 − 視線)。error は補正前の、点ごとの距離の平均(精度の目安)。
+export function validationOffset(points, { skipMs = 1000 } = {}) {
+  const median = (a) => {
+    const v = [...a].sort((p, q) => p - q);
+    const m = Math.floor(v.length / 2);
+    return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
+  };
+  const per = (points ?? [])
+    .map((p) => {
+      const use = p.samples.filter((s) => s.t >= skipMs);
+      if (!use.length) return null;
+      return { dx: p.x - median(use.map((s) => s.x)), dy: p.y - median(use.map((s) => s.y)) };
+    })
+    .filter(Boolean);
+  if (!per.length) return null;
+  const mean = (a) => a.reduce((s, v) => s + v, 0) / a.length;
+  return {
+    dx: mean(per.map((p) => p.dx)),
+    dy: mean(per.map((p) => p.dy)),
+    error: mean(per.map((p) => Math.hypot(p.dx, p.dy))),
+    points: per.length,
+  };
+}
+
+// ずれ(dx, dy)を視線に足したサンプルを返す。作品の中の位置(u, v)も、表示位置から計算し直す。
+// display: { leftPx, topPx, widthPx, heightPx }。平行なずれだけを直す。
+export function applyOffset(samples, offset, display) {
+  return samples.map((s) => {
+    const x = s.x + offset.dx;
+    const y = s.y + offset.dy;
+    return { ...s, x, y, u: (x - display.leftPx) / display.widthPx, v: (y - display.topPx) / display.heightPx };
+  });
+}

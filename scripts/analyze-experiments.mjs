@@ -11,6 +11,9 @@
 //   --min-samples <個>     サンプルがこれ未満の試行は除く(既定: 100)
 //   --max-outside <割合>   視線が作品の外にあった割合がこれを超える試行は除く(既定: 0.4)
 //   --include-all          上の除外をしない
+//   --correct              較正の直後の「確認の点」で測ったずれを、視線に足して直してから集計する(平行なずれだけを直す)。
+//                          確認の点の記録がない古いファイルは、補正しない
+//   --max-error <px>       確認の点での誤差(補正前、点ごとの距離の平均)がこれを超える試行は除く(既定: 除かない)
 //
 // 保存したJSONは参加者のデータなので、公開リポジトリにコミットしない(data/ と analysis/ は .gitignore 済み)。
 //
@@ -21,11 +24,11 @@ import path from "node:path";
 import { AOIS_BY_ART } from "../src/data/aois.js";
 import { computeAttentionTimes, computeDwell, computeVisits, summarizeAttention } from "../src/lib/aoi.js";
 import { FACTORS } from "../src/lib/experimentPlan.js";
-import { creditedShare } from "../src/lib/gazeMetrics.js";
+import { applyOffset, creditedShare, meanCenterDistance, validationOffset } from "../src/lib/gazeMetrics.js";
 import { ARTWORKS } from "../src/artworks.js";
 
 // ---------- 引数 ----------
-const opt = { out: "analysis", threshold: 1000, minRate: 5, minSamples: 100, maxOutside: 0.4, minCoverage: 0.8, includeAll: false };
+const opt = { out: "analysis", threshold: 1000, minRate: 5, minSamples: 100, maxOutside: 0.4, minCoverage: 0.8, includeAll: false, correct: false, maxError: null };
 const inputs = [];
 const args = process.argv.slice(2);
 const usage = () => {
@@ -46,6 +49,8 @@ for (let i = 0; i < args.length; i++) {
   else if (a === "--max-outside") opt.maxOutside = num();
   else if (a === "--min-coverage") opt.minCoverage = num();
   else if (a === "--include-all") opt.includeAll = true;
+  else if (a === "--correct") opt.correct = true;
+  else if (a === "--max-error") opt.maxError = num();
   else if (a === "--help" || a === "-h") {
     usage();
     process.exit(0);
@@ -110,7 +115,11 @@ const rows = allTrials.map(({ s, t }) => {
   const level = t.condition?.[factor];
   const elapsedS = t.elapsedMs / 1000;
 
-  const samples = t.samples;
+  // 確認の点で測ったずれ(その作品の前の較正のもの)。記録があれば常に表に出す。--correct のときだけ、視線を直す。
+  const vrec = s.meta.validation?.records?.find((r) => r.calibrationNo === t.calibrationNo);
+  const vo = vrec ? validationOffset(vrec.points, { skipMs: s.meta.validation.skipMs ?? 1000 }) : null;
+  const corrected = Boolean(opt.correct && vo && t.samples?.length && t.display);
+  const samples = corrected ? applyOffset(t.samples, vo, t.display) : t.samples;
 
   // 生のサンプルがあれば、同じ関数で集計し直す(閾値を変えられる)。無ければ保存された集計を使う。
   let regions, outsideShare, visits;
@@ -152,7 +161,12 @@ const rows = allTrials.map(({ s, t }) => {
     // 画面サイズの比較では、こちらも見る。
     dispersionRel: t.metrics?.dispersionPx != null && t.display?.widthPx ? t.metrics.dispersionPx / t.display.widthPx : null,
     pathRel: t.metrics?.pathLengthPx != null && t.display?.widthPx ? t.metrics.pathLengthPx / t.display.widthPx : null,
-    center: t.metrics?.meanCenterDistance ?? null,
+    // 散らばりと移動距離は、平行に動かしても変わらない。中心からの距離は、補正したときだけ計算し直す。
+    center: corrected ? meanCenterDistance(samples, t.display.widthPx / t.display.heightPx) : (t.metrics?.meanCenterDistance ?? null),
+    valDx: vo?.dx ?? null,
+    valDy: vo?.dy ?? null,
+    valError: vo?.error ?? null,
+    corrected,
     attendedCount: attended.length,
     regionCount: real.length || regions.length,
     coverage: regions.length ? attended.length / regions.length : null,
@@ -164,6 +178,7 @@ const rows = allTrials.map(({ s, t }) => {
   row.flags = [];
   if (row.rateHz === null || row.rateHz < opt.minRate) row.flags.push(`取得頻度が低い(${fmt(row.rateHz)}Hz)`);
   if (row.credited !== null && row.credited < opt.minCoverage) row.flags.push(`記録の途切れが多い(数えられる時間${pct(row.credited)})`);
+  if (opt.maxError !== null && row.valError !== null && row.valError > opt.maxError) row.flags.push(`確認の点での誤差が大きい(${fmt(row.valError, 0)}px)`);
   if (row.samples < opt.minSamples) row.flags.push(`サンプルが少ない(${row.samples}個)`);
   if (row.outside === null || row.outside > opt.maxOutside) row.flags.push(`作品の外が多い(${pct(row.outside)})`);
   if (row.dispersion == null) row.flags.push("指標が計算できていない");
@@ -223,7 +238,7 @@ const trialsCsv = toCsv(
   [
     ["ファイル", (r) => r.file], ["参加者", (r) => r.participant], ["グループ", (r) => r.group],
     ["要因", (r) => FACTORS[r.factor].label], ["作品", (r) => r.art], ["種類", (r) => r.genre], ["見た順", (r) => r.position],
-    ["条件", (r) => r.levelLabel], ["鑑賞秒", (r) => r.seconds], ["サンプル数", (r) => r.samples], ["取得頻度Hz", (r) => r.rateHz], ["滞在に数えられる時間の割合", (r) => r.credited],
+    ["条件", (r) => r.levelLabel], ["鑑賞秒", (r) => r.seconds], ["サンプル数", (r) => r.samples], ["取得頻度Hz", (r) => r.rateHz], ["滞在に数えられる時間の割合", (r) => r.credited], ["確認の点での誤差(px)", (r) => r.valError], ["確認の点でのずれ・横(px)", (r) => r.valDx], ["確認の点でのずれ・縦(px)", (r) => r.valDy], ["補正した", (r) => (r.corrected ? "はい" : "いいえ")],
     ["作品の外の割合", (r) => r.outside], [`散らばり(${unit})`, (r) => r.dispersion], [`移動距離(${unit})`, (r) => r.path],
     ["中心からの平均距離", (r) => r.center], ["散らばり(作品の幅=1)", (r) => r.dispersionRel], ["移動距離(作品の幅=1)", (r) => r.pathRel], ["注目した領域数", (r) => r.attendedCount], ["領域数", (r) => r.regionCount],
     ["最初に注目した領域", (r) => r.firstAttended], ["集計に使った", (r) => (used.includes(r) ? "はい" : "いいえ")],
@@ -323,7 +338,8 @@ let html = "";
 const participants = new Set(rows.map((r) => `${r.participant}`));
 html += `<section><h2>データの確認</h2>
 <p>読み込んだファイル: ${sessions.length}個（${[...participants].length}人分の参加者ID）／試行: ${rows.length}／集計に使った試行: ${used.length}／除外: ${excluded.length}。「注目した」の閾値は${opt.threshold}ms。</p>
-<p class="muted">除外の基準: 取得頻度${opt.minRate}Hz未満、滞在に数えられる時間が鑑賞時間の${Math.round(opt.minCoverage * 100)}%未満、サンプル${opt.minSamples}個未満、作品の外が${Math.round(opt.maxOutside * 100)}%超${opt.includeAll ? "（今回は --include-all で除外していない）" : ""}。</p>`;
+<p class="muted">除外の基準: 取得頻度${opt.minRate}Hz未満、滞在に数えられる時間が鑑賞時間の${Math.round(opt.minCoverage * 100)}%未満、サンプル${opt.minSamples}個未満、作品の外が${Math.round(opt.maxOutside * 100)}%超${opt.maxError !== null ? `、確認の点での誤差が${opt.maxError}px超` : ""}${opt.includeAll ? "（今回は --include-all で除外していない）" : ""}。</p>
+<p class="muted">ずれの補正: ${opt.correct ? `あり（較正の直後の「確認の点」で測ったずれを差し引いた。補正した試行 ${rows.filter((r) => r.corrected).length}／${rows.length}。平行なずれだけを直す）` : "なし（--correct で、確認の点で測ったずれを差し引ける）"}。確認の点での誤差とずれは、trials.csvの列にある。</p>`;
 if (skipped.length) html += `<p class="warn">読み込まなかったファイル: ${skipped.map(([f, w]) => `${esc(path.basename(f))}（${esc(w)}）`).join("、")}</p>`;
 if (excluded.length) html += table(["ファイル", "参加者", "作品", "条件", "除外の理由"], excluded.map((r) => [esc(r.file), esc(r.participant), esc(ARTWORKS[r.art]?.title ?? r.art), esc(r.levelLabel), esc(r.flags.join(" / "))]));
 html += "</section>";
@@ -382,7 +398,7 @@ fs.writeFileSync(path.join(opt.out, "trials.csv"), trialsCsv);
 fs.writeFileSync(path.join(opt.out, "summary.csv"), summaryCsv);
 fs.writeFileSync(path.join(opt.out, "aoi-share.csv"), aoiCsv);
 
-console.log(`ファイル ${sessions.length}個 / 試行 ${rows.length} / 集計に使った ${used.length} / 除外 ${excluded.length}（閾値 ${opt.threshold}ms、単位 ${unit}）`);
+console.log(`ファイル ${sessions.length}個 / 試行 ${rows.length} / 集計に使った ${used.length} / 除外 ${excluded.length}（閾値 ${opt.threshold}ms、単位 ${unit}、ずれの補正 ${opt.correct ? `あり ${rows.filter((r) => r.corrected).length}／${rows.length}試行` : "なし"}）`);
 for (const [f, why] of skipped) console.log(`  読み込まなかった: ${path.basename(f)}（${why}）`);
 for (const r of excluded) console.log(`  除外: ${r.file} ${r.art} ${r.levelLabel} — ${r.flags.join(" / ")}`);
 for (const f of factorsPresent) {

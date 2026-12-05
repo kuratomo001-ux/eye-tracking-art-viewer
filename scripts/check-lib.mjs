@@ -2,7 +2,7 @@
 // 使い方: node scripts/check-lib.mjs  (依存なし。失敗すると例外で止まる)
 import assert from "node:assert/strict";
 import { buildPlan, displayFor } from "../src/lib/experimentPlan.js";
-import { creditedShare, dispersion, meanCenterDistance, pathLength, pxToDegrees } from "../src/lib/gazeMetrics.js";
+import { applyOffset, creditedShare, validationOffset, dispersion, meanCenterDistance, pathLength, pxToDegrees } from "../src/lib/gazeMetrics.js";
 import { cameraConstraints, readCameraHeight } from "../src/lib/cameraOption.js";
 import { buildSubmission, deviceInfo, newParticipantId, newSubmissionId, readOnlineParams, sendSubmission } from "../src/lib/onlineCollection.js";
 
@@ -106,5 +106,19 @@ assert.deepEqual(cameraConstraints(720).video.width, { min: 640, ideal: 1280, ma
 assert.deepEqual(cameraConstraints(480).video.height, { min: 480, ideal: 480, max: 480 });
 assert.deepEqual(cameraConstraints(1080).video.width, { min: 640, ideal: 1920, max: 1920 });
 
+
+// 確認の点のずれ: 各点の最初の1秒を除いた中央値と、印との差を、全点で平均する
+{
+  const pts = [
+    { x: 100, y: 100, samples: [{ t: 200, x: 0, y: 0 }, { t: 1200, x: 80, y: 70 }, { t: 1500, x: 80, y: 70 }, { t: 2000, x: 999, y: 70 }] },
+    { x: 500, y: 300, samples: [{ t: 1100, x: 470, y: 260 }, { t: 1800, x: 470, y: 260 }] },
+  ];
+  const o = validationOffset(pts);
+  near(o.dx, (20 + 30) / 2); near(o.dy, (30 + 40) / 2); near(o.error, (Math.hypot(20, 30) + 50) / 2); assert.equal(o.points, 2);
+  assert.equal(validationOffset([{ x: 0, y: 0, samples: [{ t: 100, x: 1, y: 1 }] }]), null);
+  assert.equal(validationOffset(undefined), null);
+  const sh = applyOffset([{ t: 0, x: 400, y: 220 }], { dx: 100, dy: 80 }, { leftPx: 0, topPx: 0, widthPx: 1000, heightPx: 600 });
+  near(sh[0].x, 500); near(sh[0].y, 300); near(sh[0].u, 0.5); near(sh[0].v, 0.5);
+}
 
 console.log("すべて一致");

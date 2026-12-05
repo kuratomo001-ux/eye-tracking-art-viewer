@@ -6,6 +6,8 @@ import { buildPlan, displayFor, FACTORS, SIZE_SCALE } from "../lib/experimentPla
 import { AOIS_BY_ART } from "../data/aois.js";
 import { artworkSources } from "../artworks.js";
 import CalibrationScreen from "./CalibrationScreen.jsx";
+import ValidationScreen from "./ValidationScreen.jsx";
+import { VALIDATION_SKIP_MS, VALIDATION_STEP_MS } from "../lib/validationPlan.js";
 import { CALIBRATION_POINTS, CLICKS_PER_POINT } from "../lib/calibrationPlan.js";
 import { readCameraHeight } from "../lib/cameraOption.js";
 import { GUIDE_STEP_MS, GUIDE_TARGETS, readGuide } from "../data/guideTargets.js";
@@ -35,7 +37,7 @@ export default function ExperimentMode({ factor }) {
   // オンラインの流れ(同意・自動送信)は、リンクに ?send=<送信先> があるときだけ。無ければ、これまでどおり。
   const online = useMemo(() => readOnlineParams(window.location.search), []);
   const isOnline = Boolean(online.endpoint);
-  const [phase, setPhase] = useState(isOnline ? "consent" : "setup"); // consent | setup | starting | unavailable | calibrating | ready | fixation | viewing | done
+  const [phase, setPhase] = useState(isOnline ? "consent" : "setup"); // consent | setup | starting | unavailable | calibrating | validating | ready | fixation | viewing | done
   const [form, setForm] = useState({
     participantId: isOnline ? newParticipantId() : "",
     group: online.group ?? 1,
@@ -76,7 +78,7 @@ export default function ExperimentMode({ factor }) {
   }, []);
 
   useEffect(() => {
-    const watching = phase === "fixation" || phase === "viewing";
+    const watching = phase === "validating" || phase === "fixation" || phase === "viewing";
     trackerRef.current.setGazeDotVisible(!watching);
     trackerRef.current.setVideoVisible(!watching);
   }, [phase]);
@@ -107,6 +109,21 @@ export default function ExperimentMode({ factor }) {
   const calibrationCountRef = useRef(0); // 較正を終えた回数(やり直しを含む)
   const handleCalibrationComplete = useCallback(() => {
     calibrationCountRef.current += 1;
+    setPhase("validating");
+  }, []);
+  // 較正の直後の「確認の点」の記録。較正をやり直すと、その較正の分が増える(calibrationNoで作品と対応づける)。
+  const validationsRef = useRef([]);
+  const handleValidationComplete = useCallback(({ points }) => {
+    validationsRef.current.push({
+      calibrationNo: calibrationCountRef.current,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+      points: points.map((p) => ({
+        x: Math.round(p.x),
+        y: Math.round(p.y),
+        samples: p.samples.map((q) => ({ t: Math.round(q.t), x: Math.round(q.x), y: Math.round(q.y) })),
+      })),
+    });
     setPhase("ready");
   }, []);
 
@@ -226,6 +243,7 @@ export default function ExperimentMode({ factor }) {
         fixationMs: FIXATION_MS,
         camera: { requestedHeight: cameraHeight, video: trackerRef.current?.getVideoSize() ?? null },
         guide,
+        validation: { stepMs: VALIDATION_STEP_MS, skipMs: VALIDATION_SKIP_MS, records: validationsRef.current },
         calibration: { points: CALIBRATION_POINTS.length, clicksPerPoint: CLICKS_PER_POINT, count: calibrationCountRef.current },
         plan: plan.map((t) => ({ position: t.position, art: t.art, level: t.level })),
         submissionId: submissionIdRef.current,
@@ -321,6 +339,10 @@ export default function ExperimentMode({ factor }) {
 
   if (phase === "calibrating") {
     return <CalibrationScreen onCalibrate={handleCalibrate} onComplete={handleCalibrationComplete} />;
+  }
+
+  if (phase === "validating") {
+    return <ValidationScreen tracker={trackerRef.current} onComplete={handleValidationComplete} />;
   }
 
   if (phase === "fixation") {
