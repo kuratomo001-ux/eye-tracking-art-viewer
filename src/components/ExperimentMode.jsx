@@ -92,6 +92,8 @@ export default function ExperimentMode({ factor }) {
     setPhase(mode === "webgazer" ? "calibrating" : "unavailable");
   }, [cameraHeight]);
   const handleCalibrate = useCallback((x, y) => trackerRef.current.calibrate(x, y), []);
+  const fixationElRef = useRef(null); // 中央の「＋」の要素
+  const fixationRef = useRef(null); // 直前の「＋」の間の視線 { center, samples }
   const calibrationCountRef = useRef(0); // 較正を終えた回数(やり直しを含む)
   const handleCalibrationComplete = useCallback(() => {
     calibrationCountRef.current += 1;
@@ -105,10 +107,25 @@ export default function ExperimentMode({ factor }) {
   const displayHeight = Math.round(displayWidth / aspect);
 
   // 中央の十字を見せてから、作品を出す。
+  // 「＋」を見ている間の視線も記録する。分析のときに、ずれの補正(ドリフト補正)に使う。
   useEffect(() => {
     if (phase !== "fixation") return;
+    const tracker = trackerRef.current;
+    const el = fixationElRef.current?.getBoundingClientRect();
+    const center = el ? { x: el.left + el.width / 2, y: el.top + el.height / 2 } : null;
+    const t0 = performance.now();
+    const samples = [];
+    const onGaze = (event) => {
+      const { x, y, t } = event.detail;
+      samples.push({ t: t - t0, x, y });
+    };
+    tracker.addEventListener("gaze", onGaze);
+    fixationRef.current = { center, samples };
     const timer = setTimeout(() => setPhase("viewing"), FIXATION_MS);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      tracker.removeEventListener("gaze", onGaze);
+    };
   }, [phase]);
 
   useEffect(() => {
@@ -144,6 +161,7 @@ export default function ExperimentMode({ factor }) {
           rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
           elapsedMs: performance.now() - t0,
           calibrationNo: calibrationCountRef.current,
+          fixation: fixationRef.current,
           samples,
           summary,
           visits,
@@ -216,6 +234,14 @@ export default function ExperimentMode({ factor }) {
         },
         elapsedMs: Math.round(r.elapsedMs),
         calibrationNo: r.calibrationNo,
+        // 直前の「＋」の間の視線。centerは「＋」の中心(画面上のpx)、tは「＋」を出してからのms。
+        fixation: r.fixation
+          ? {
+              centerX: r.fixation.center ? Math.round(r.fixation.center.x) : null,
+              centerY: r.fixation.center ? Math.round(r.fixation.center.y) : null,
+              samples: r.fixation.samples.map((p) => ({ t: Math.round(p.t), x: Math.round(p.x), y: Math.round(p.y) })),
+            }
+          : null,
         sampleCount: r.samples.length,
         metrics: r.metrics,
         aois: r.summary.rows,
@@ -287,7 +313,7 @@ export default function ExperimentMode({ factor }) {
   if (phase === "fixation") {
     return (
       <div className="observe">
-        <div className="experiment__fixation">+</div>
+        <div className="experiment__fixation" ref={fixationElRef}>+</div>
       </div>
     );
   }
