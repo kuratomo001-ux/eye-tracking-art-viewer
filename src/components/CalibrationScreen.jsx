@@ -1,16 +1,11 @@
 import { useState } from "react";
+import { CALIBRATION_POINTS, CLICKS_PER_POINT } from "../lib/calibrationPlan.js";
 
+// 点の位置とクリック回数は src/lib/calibrationPlan.js にある(保存データにも記録するため)。
 // 3x3の9点(四隅・各辺の中央・中央)。各点を見ながら規定回数クリックしてもらうことで、
 // WebGazerの視線推定モデルに「この座標を見ているときの目の特徴」を教える。
-// 9点x3回=27クリック。以前は9点x5回(45クリック)から5点x3回(15クリック)に減らしたが、
-// 視線のずれが環境ごとに大きかったため、点を増やして画面全体を覆う9点x3回にした。
-const POINTS = [
-  [10, 10], [50, 10], [90, 10],
-  [10, 50], [50, 50], [90, 50],
-  [10, 90], [50, 90], [90, 90],
-];
-
-const CLICKS_PER_POINT = 3;
+// 履歴: 9点x5回(45クリック)→5点x3回(15クリック)→9点x3回(27クリック、2026-12-05)。
+const POINTS = CALIBRATION_POINTS;
 
 export default function CalibrationScreen({ onCalibrate, onComplete }) {
   const [counts, setCounts] = useState(() => POINTS.map(() => 0));

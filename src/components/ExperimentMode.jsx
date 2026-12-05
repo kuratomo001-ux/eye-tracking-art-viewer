@@ -6,6 +6,7 @@ import { buildPlan, displayFor, FACTORS, SIZE_SCALE } from "../lib/experimentPla
 import { AOIS_BY_ART } from "../data/aois.js";
 import { artworkSources } from "../artworks.js";
 import CalibrationScreen from "./CalibrationScreen.jsx";
+import { CALIBRATION_POINTS, CLICKS_PER_POINT } from "../lib/calibrationPlan.js";
 import AoiFigure from "./AoiFigure.jsx";
 import { buildSubmission, deviceInfo, newParticipantId, newSubmissionId, readOnlineParams, sendSubmission } from "../lib/onlineCollection.js";
 
@@ -96,7 +97,11 @@ export default function ExperimentMode({ factor }) {
     setPhase(mode === "webgazer" ? "calibrating" : "unavailable");
   }, []);
   const handleCalibrate = useCallback((x, y) => trackerRef.current.calibrate(x, y), []);
-  const handleCalibrationComplete = useCallback(() => setPhase("ready"), []);
+  const calibrationCountRef = useRef(0); // 較正を終えた回数(やり直しを含む)
+  const handleCalibrationComplete = useCallback(() => {
+    calibrationCountRef.current += 1;
+    setPhase("ready");
+  }, []);
 
   // 表示サイズ: 画面に収まる最大サイズを「大」とし、その割合で縮小する。
   const aspect = trial ? aspects[trial.art] ?? 1 : 1;
@@ -143,6 +148,7 @@ export default function ExperimentMode({ factor }) {
           trial,
           rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
           elapsedMs: performance.now() - t0,
+          calibrationNo: calibrationCountRef.current,
           samples,
           summary,
           visits,
@@ -194,6 +200,7 @@ export default function ExperimentMode({ factor }) {
         thresholdMs: THRESHOLD_MS,
         minVisitMs: MIN_VISIT_MS,
         fixationMs: FIXATION_MS,
+        calibration: { points: CALIBRATION_POINTS.length, clicksPerPoint: CLICKS_PER_POINT, count: calibrationCountRef.current },
         plan: plan.map((t) => ({ position: t.position, art: t.art, level: t.level })),
         submissionId: submissionIdRef.current,
         online: isOnline,
@@ -212,6 +219,7 @@ export default function ExperimentMode({ factor }) {
           heightPx: Math.round(r.rect.height),
         },
         elapsedMs: Math.round(r.elapsedMs),
+        calibrationNo: r.calibrationNo,
         sampleCount: r.samples.length,
         metrics: r.metrics,
         aois: r.summary.rows,
